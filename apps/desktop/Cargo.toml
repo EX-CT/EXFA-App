@@ -13,7 +13,7 @@ path = "src/main.rs"
 # The game data is compiled into the engine: EXFA_DATASET has to name the dataset file, see README.md.
 exfa-core = { git = "https://github.com/EX-CT/EXFA-Engine", tag = "v0.2.4" }
 exfa-formats = { git = "https://github.com/EX-CT/EXFA-Engine", tag = "v0.2.4" }
-exfa-format = { git = "https://github.com/EX-CT/EXFA-Format", rev = "086a8c68005e4598f738b48f1d4a0e417b98d5b0" }
+exfa-format = { git = "https://github.com/EX-CT/EXFA-Format", tag = "v1.5.0" }
 gpui-kit = "=1.1.0"
 dirs = "6"
 futures = "0.3"

@@ -1870,7 +1870,7 @@ dependencies = [
 [[package]]
 name = "exfa-format"
 version = "1.5.0"
-source = "git+https://github.com/EX-CT/EXFA-Format?rev=086a8c68005e4598f738b48f1d4a0e417b98d5b0#086a8c68005e4598f738b48f1d4a0e417b98d5b0"
+source = "git+https://github.com/EX-CT/EXFA-Format?tag=v1.5.0#733c6a514e78d2127a20eb3c1a9d15d79f90e7ea"
 dependencies = [
  "serde",
  "serde_json",
