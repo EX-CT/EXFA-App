@@ -88,7 +88,7 @@ impl Render for Shell {
         if let Some(main) = &self.main {
             return main.clone().into_any_element();
         }
-        v_flex().size_full().items_center().justify_center().gap_4()
+        v_flex().size_full().font(colors::text_font()).items_center().justify_center().gap_4()
             .child(div().text_xl().child("配置存在哪个文件夹？"))
             .child(div().text_color(cx.theme().muted_foreground).child("每个配置是里面的一个文件，可以备份、同步，也可以给别的程序用。"))
             .children(self.problem.clone().map(|problem| div().text_color(cx.theme().danger).child(problem)))
@@ -560,7 +560,7 @@ impl Render for Main {
             Mode::Workbench => self.workbench(window, cx),
             Mode::Show => self.show_view(window, cx),
         };
-        v_flex().size_full().text_xs().line_height(px(16.)).bg(colors::bg()).text_color(colors::fg())
+        v_flex().size_full().font(colors::text_font()).text_xs().line_height(px(16.)).bg(colors::bg()).text_color(colors::fg())
             .child(self.header(cx)).child(body).child(self.footer(cx))
     }
 }

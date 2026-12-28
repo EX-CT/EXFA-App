@@ -1,5 +1,5 @@
 //! The colors of the web app (apps/web/src/styles.css), as the theme of the components and as single colors.
-use gpui_kit::{component::{Theme, ThemeMode}, px, rgb, rgba, App, Hsla};
+use gpui_kit::{component::{Theme, ThemeMode}, font, px, rgb, rgba, App, Font, FontFallbacks, Hsla};
 
 macro_rules! colors {
     ($($name:ident = $hex:expr;)*) => { $(pub fn $name() -> Hsla { rgb($hex).into() })* };
@@ -36,6 +36,12 @@ pub fn damage() -> [Hsla; 4] {
 /// Lines of a chart and columns of a comparison, in this order.
 pub fn series(index: usize) -> Hsla {
     [accent(), info(), ok(), officer(), warn(), bad(), fg()][index % 7]
+}
+
+/// The system's own font for Latin text and an explicit one for Chinese. Left alone, Windows chooses by the user's region: with an
+/// English one Chinese text comes out in a mix of Japanese and Traditional Chinese fonts.
+pub fn text_font() -> Font {
+    Font { fallbacks: Some(FontFallbacks::from_fonts(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "PingFang SC"].map(str::to_owned).to_vec())), ..font(".SystemUIFont") }
 }
 
 pub fn apply(cx: &mut App) {

@@ -4,7 +4,7 @@ use crate::model::List;
 use exfa_format::{Fit, FitDocument, FitModule, ModState, PackageRootKind, Presence, Slot};
 use gpui_kit::component::{input::Input, menu::{ContextMenuExt, DropdownMenu}, scroll::ScrollableElement};
 
-const RACKS: [(Slot, &str, &str); 6] = [(Slot::High, "高槽", "high"), (Slot::Mid, "中槽", "mid"), (Slot::Low, "低槽", "low"), (Slot::Rig, "改装件", "rig"),
+pub(super) const RACKS: [(Slot, &str, &str); 6] = [(Slot::High, "高槽", "high"), (Slot::Mid, "中槽", "mid"), (Slot::Low, "低槽", "low"), (Slot::Rig, "改装件", "rig"),
     (Slot::Subsystem, "子系统", "subsystem"), (Slot::Service, "服务槽", "service")];
 /// Title and width of the number columns; the last ones go first when the window is narrow.
 const COLUMNS: [(&str, f32); 8] = [("MW", 44.), ("tf", 38.), ("GJ/s", 38.), ("秒", 34.), ("km", 66.), ("跟踪", 40.), ("DPS", 46.), ("ISK", 58.)];

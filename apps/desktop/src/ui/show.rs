@@ -1,7 +1,7 @@
 //! The show: one page of an agent, large and calm. Text and fits are the agent's, the numbers are the engine's.
-use super::{dock::comparison, fleet::{label, label_of, outcome, side_color, side_name}, results::{capacitor, layers}, *};
+use super::{dock::comparison, fit::RACKS, fleet::{label, label_of, outcome, side_color, side_name}, results::{capacitor, layers}, *};
 use crate::{compare, show::{self, Block, Page, Results}};
-use exfa_format::{FitDocument, Group, GroupSide};
+use exfa_format::{FitDocument, Group, GroupSide, ModState};
 use gpui_kit::component::{scroll::ScrollableElement, text::TextView};
 use std::sync::Arc;
 
@@ -151,7 +151,7 @@ impl Main {
                     .child(h_flex().w_full().gap(px(10.)).children(tiles.map(|(name, value, more)| v_flex().flex_1().min_w_0().px(px(12.)).py(px(8.)).rounded(px(4.)).bg(colors::panel2())
                         .child(muted(name).text_size(px(12.))).child(div().text_size(px(21.)).line_height(px(28.)).font_weight(FontWeight::BOLD).text_color(colors::accent2()).whitespace_nowrap().overflow_hidden().child(value))
                         .child(div().text_size(px(12.)).text_color(colors::muted()).child(more)))))
-                    .child(h_flex().w_full().items_start().gap(px(20.)).child(div().flex_1().min_w_0().child(equipment(fit, cx))).child(div().w(px(400.)).flex_none().text_size(px(12.)).child(layers(result))))
+                    .child(h_flex().w_full().items_start().gap(px(20.)).child(div().flex_1().min_w_0().child(equipment(fit, result, cx))).child(div().w(px(400.)).flex_none().text_size(px(12.)).child(layers(result))))
             }
         };
         card.into_any_element()
@@ -212,25 +212,45 @@ fn said(id: impl Into<ElementId>, text: &str) -> Option<AnyElement> {
     (!text.is_empty()).then(|| prose(id, text))
 }
 
-/// Everything on board, the same things together, in two columns.
-fn equipment(fit: &FitDocument, cx: &App) -> Div {
-    let mut items: Vec<(u64, Option<u64>, u64)> = Vec::new();
-    let mut add = |item: u64, charge: Option<u64>, count: u64| match items.iter_mut().find(|own| (own.0, own.1) == (item, charge)) {
-        Some(own) => own.2 += count,
-        None => items.push((item, charge, count)),
-    };
-    use exfa_format::Slot::*;
-    for slot in [High, Mid, Low, Rig, Subsystem, Service] {
-        for module in fit.fit.modules.iter().filter(|module| model::slot_of(module).as_ref() == Some(&slot)) {
-            add(module.type_id, module.charge_type_id.as_ref().copied(), 1);
+/// Everything on board in the order players know: high, mid, low, rigs, then what is in the bays. Equal modules of a rack take one line.
+fn equipment(fit: &FitDocument, result: &Value, cx: &App) -> Div {
+    type Line = (u64, Option<u64>, bool, u64);
+    fn add(lines: &mut Vec<Line>, item: u64, charge: Option<u64>, off: bool, count: u64) {
+        match lines.iter_mut().find(|own| (own.0, own.1, own.2) == (item, charge, off)) {
+            Some(own) => own.3 += count,
+            None => lines.push((item, charge, off, count)),
         }
     }
-    fit.fit.drones.iter().for_each(|drones| add(drones.type_id, None, drones.quantity));
-    fit.fit.fighters.iter().for_each(|fighter| add(fighter.type_id, None, fighter.quantity));
-    fit.fit.implants.iter().for_each(|implant| add(*implant, None, 1));
-    h_flex().w_full().flex_wrap().items_start().children(items.into_iter().map(|(item, charge, count)| {
-        h_flex().w(relative(0.5)).h(px(28.)).gap(px(6.)).pr(px(8.)).child(picture(item, 22., cx))
-            .child(div().min_w_0().truncate().text_size(px(13.)).child(match charge { Some(charge) => format!("{} · {}", catalog::name(item), catalog::name(charge)), None => catalog::name(item) }))
-            .when(count > 1, |view| view.child(div().flex_none().text_color(colors::accent2()).child(format!("×{count}"))))
-    }))
+    let head = |title: &str, count: String| h_flex().w_full().h(px(22.)).px(px(6.)).justify_between().bg(colors::panel2()).text_size(px(12.))
+        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(colors::accent()).child(title.to_owned())).child(muted(count));
+    let row = |(item, charge, off, count): Line| h_flex().w_full().h(px(26.)).gap(px(8.)).px(px(6.)).text_size(px(13.)).when(off, |view| view.opacity(0.5))
+        .child(picture(item, 22., cx)).child(div().flex_1().min_w_0().truncate().child(if off { format!("{}（离线）", catalog::name(item)) } else { catalog::name(item) }))
+        .children(charge.map(|charge| h_flex().w(px(200.)).flex_none().gap(px(6.)).text_color(colors::muted()).child(picture(charge, 18., cx)).child(div().min_w_0().truncate().child(catalog::name(charge)))))
+        .child(div().w(px(32.)).flex_none().text_right().text_color(colors::accent2()).when(count > 1, |view| view.child(format!("×{count}"))));
+    let mut view = v_flex().w_full();
+    for (slot, title, key) in RACKS {
+        let modules: Vec<_> = fit.fit.modules.iter().filter(|module| model::slot_of(module).as_ref() == Some(&slot)).collect();
+        let total = stats::number(result, &format!("/resources/slots/{key}/total")) as usize;
+        if modules.is_empty() && total == 0 {
+            continue;
+        }
+        let mut lines = Vec::new();
+        for module in &modules {
+            add(&mut lines, module.type_id, module.charge_type_id.as_ref().copied(), module.state == Some(ModState::Offline), 1);
+        }
+        let empty = total.saturating_sub(modules.len());
+        view = view.child(head(title, format!("{}/{total}", modules.len()))).children(lines.into_iter().map(&row))
+            .when(empty > 0, |view| view.child(h_flex().h(px(24.)).pl(px(36.)).text_size(px(12.)).text_color(colors::dim()).child(format!("[空{title}] ×{empty}"))));
+    }
+    let mut bays = [("无人机", Vec::new()), ("舰载机", Vec::new()), ("植入体和增效剂", Vec::new()), ("货柜舱", Vec::new())];
+    fit.fit.drones.iter().for_each(|drones| add(&mut bays[0].1, drones.type_id, None, false, drones.quantity));
+    fit.fit.fighters.iter().for_each(|fighter| add(&mut bays[1].1, fighter.type_id, None, false, fighter.quantity));
+    fit.fit.implants.iter().for_each(|implant| add(&mut bays[2].1, *implant, None, false, 1));
+    fit.fit.boosters.iter().filter_map(|booster| booster["type_id"].as_u64()).for_each(|booster| add(&mut bays[2].1, booster, None, false, 1));
+    fit.fit.cargo.iter().for_each(|cargo| add(&mut bays[3].1, cargo.type_id, None, false, cargo.quantity));
+    for (title, lines) in bays.into_iter().filter(|(_, lines)| !lines.is_empty()) {
+        let count = lines.iter().map(|line| line.3).sum::<u64>();
+        view = view.child(head(title, count.to_string())).children(lines.into_iter().map(&row));
+    }
+    view
 }
