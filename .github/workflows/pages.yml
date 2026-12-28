@@ -1,5 +1,5 @@
 name: pages
-# Builds apps/web with the latest EX-CT/EXFA-Data dataset release and EXFA-Engine v0.2.2
+# Builds apps/web with the EXFA-Engine release in engine.lock and the EX-CT/EXFA-Data dataset it was built from
 # (release downloads, no Rust builds), smoke-tests it in headless Chrome, runs the EXFA-Bench browser suites
 # against baselines/web.json, deploys to GitHub Pages.
 on:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       dataset_tag:
-        description: "EXFA-Data sde release tag (default: latest)"
+        description: "EXFA-Data sde release tag (default: the one the engine was built from)"
         required: false
         default: ""
   schedule:
@@ -36,10 +36,27 @@ jobs:
         with: { node-version: "22", cache: npm }
       - run: npm ci
         working-directory: .
-      - name: Dataset from the EXFA-Data sde release (latest = the Latest-marked sde-* tag)
+      - name: Engine WASM (engine.lock)
+        # The main WASM module handles calc, graph, price, and format RPCs.
+        run: |
+          . "$GITHUB_WORKSPACE/engine.lock"; ETAG="$ENGINE_TAG"
+          mkdir -p public/engines/f dle
+          gh release download "$ETAG" -R EX-CT/EXFA-Engine -D dle -p exfa_wasm.wasm -p release.json -p SHA256SUMS
+          (cd dle && sha256sum -c --ignore-missing SHA256SUMS)
+          cp dle/exfa_wasm.wasm public/engines/f/exfa_wasm.wasm
+          test -s public/engines/f/exfa_wasm.wasm
+          # bench suite scripts (cap/run_cap.py etc.) need pyyaml
+          pip install pyyaml
+          { echo "ENGINE_RELEASE=$ETAG"; echo "ENGINE_RELEASE_URL=${{ github.server_url }}/EX-CT/EXFA-Engine/releases/tag/$ETAG"; } >> "$GITHUB_ENV"
+          # the engine has its dataset compiled in: the site's item data must be the same release
+          SDE_TAG=$(jq -r '.sde_tag // empty' dle/release.json)
+          test -n "$SDE_TAG" || { echo "release.json of $ETAG names no sde_tag"; exit 1; }
+          echo "ENGINE_SDE_TAG=$SDE_TAG" >> "$GITHUB_ENV"
+          echo "engine: $ETAG ($SDE_TAG)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Dataset the engine was built from (EXFA-Data sde release)
         run: |
           TAG="${{ github.event.inputs.dataset_tag }}"
-          [ -z "$TAG" ] && TAG=$(gh release view -R EX-CT/EXFA-Data --json tagName --jq .tagName)
+          [ -z "$TAG" ] && TAG="$ENGINE_SDE_TAG"
           mkdir -p public/data dl
           gh release download "$TAG" -R EX-CT/EXFA-Data -D dl -p 'dataset-*.json.gz' -p manifest.json -p LICENSE.EVE
           cp dl/dataset-*.json.gz public/data/dataset.json.gz; cp dl/manifest.json public/data/manifest.json; cp dl/LICENSE.EVE public/data/
@@ -68,19 +85,6 @@ jobs:
             echo "PRICES_SNAPSHOT=$PTAG" >> "$GITHUB_ENV"
             echo "price snapshot: $PTAG" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Engine WASM v0.2.2
-        # The main WASM module handles calc, graph, price, and format RPCs.
-        run: |
-          ETAG=v0.2.2
-          mkdir -p public/engines/f dle
-          gh release download "$ETAG" -R EX-CT/EXFA-Engine -D dle -p exfa_wasm.wasm -p SHA256SUMS
-          (cd dle && sha256sum -c --ignore-missing SHA256SUMS)
-          cp dle/exfa_wasm.wasm public/engines/f/exfa_wasm.wasm
-          test -s public/engines/f/exfa_wasm.wasm
-          # bench suite scripts (cap/run_cap.py etc.) need pyyaml
-          pip install pyyaml
-          { echo "ENGINE_RELEASE=$ETAG"; echo "ENGINE_RELEASE_URL=${{ github.server_url }}/EX-CT/EXFA-Engine/releases/tag/$ETAG"; } >> "$GITHUB_ENV"
-          echo "engine: $ETAG" >> "$GITHUB_STEP_SUMMARY"
       - name: Unit tests (vitest)
         run: npm test
       - name: Build info

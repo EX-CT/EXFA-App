@@ -884,6 +884,31 @@ if (activeFitId) {
   check('web.e2e.no-fit-clears-stats: deleting the active fit clears stats and shows the empty state', false, 'no active fit id');
 }
 
+// fleet simulation: the example fleet has repairs, bursts, a web and an opponent; a change recalculates on its own
+{
+  await p.setViewport({ width: 1600, height: 1000 });
+  await p.evaluate(() => document.querySelector('button[title="Manage workspaces"]')?.click());
+  await clickText('button', 'Load EXFA example');
+  const fleet = () => p.evaluate(() => {
+    const card = (name) => [...document.querySelectorAll('.fleet-card')].find((c) => c.querySelector('.fleet-name')?.textContent.startsWith(name));
+    return { ships: document.querySelectorAll('.fleet-card').length, totals: [...document.querySelectorAll('.fleet-total')].map((x) => x.textContent),
+      ally: card('D01')?.querySelector('.fleet-hit')?.className ?? '', foe: card('E01')?.querySelector('.fleet-hit')?.textContent ?? '',
+      warnings: [...document.querySelectorAll('.groups-panel .warnbox')].map((x) => x.textContent) };
+  });
+  await p.waitForSelector('.fleet-hit', { timeout: 60000 }).catch(() => null);
+  const before = await fleet();
+  check('web.e2e.fleet-example: the example fleet shows both sides, the opponent dies, the repaired ship holds',
+    before.ships === 6 && before.totals.length === 2 && before.ally.includes('holds') && /Dies in about/.test(before.foe) && before.warnings.length === 0, JSON.stringify(before));
+  const count = await p.$('.fleet-lane.hostile .fleet-card input[type=number]');
+  await count?.click();
+  await p.keyboard.press('Backspace');
+  await count?.type('3');
+  await p.waitForSelector('.fleet-lane.friendly .fleet-hit.dies', { timeout: 30000 }).catch(() => null);
+  const after = await fleet();
+  check('web.e2e.fleet-recalculates: three opponents instead of one break the repaired ship without pressing a button',
+    after.ally.includes('dies') && after.totals[1].startsWith('Ships 3'), JSON.stringify(after));
+}
+
 check('web.e2e.no-page-errors: no page errors', errors.length === 0, errors.join(' | '));
 
 await b.close();

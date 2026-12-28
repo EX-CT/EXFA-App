@@ -16,6 +16,8 @@ export interface Settings {
   /** Active workspace id (docs/27 §5.4); the library view is filtered to it. */
   activeWorkspace: string;
   dockHeight: number;
+  /** dock height while the fleet panel is open (it needs more room than the other tabs) */
+  groupsHeight: number;
   dockCollapsed: boolean;
   infoHeight: number;
   infoCollapsed: boolean;
@@ -37,7 +39,7 @@ function initial(): AppState {
   const lib: Library = emptyLibrary();
   let settings: Settings = {
     engine: defaultEngineConfig(), lang: 'en', activeFitId: null, activeWorkspace: 'default',
-    dockHeight: 34, dockCollapsed: false, infoHeight: 190, infoCollapsed: false,
+    dockHeight: 34, groupsHeight: 72, dockCollapsed: false, infoHeight: 190, infoCollapsed: false,
     marketMode: 'smart', metricPins: {},
   };
   try {

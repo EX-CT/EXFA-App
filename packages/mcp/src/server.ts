@@ -21,9 +21,10 @@ import type { PricesLoadResult } from "./adapters/types.js";
 import { Change, Constraints, fitInputShape, FitInputObject, FitRequestLenient, GoalSpec, priceInputShape, z } from "./schemas.js";
 import { applyPriceInputs } from "./pricing-input.js";
 import { batchTable, prepareBatch } from "./batch.js";
+import { GROUP_METRICS, groupResult, groupText, prepareGroup } from "./group.js";
 import { markdownTable, pickSections, SECTIONS, summarize } from "./summary.js";
 
-export const VERSION = "0.4.2";
+export const VERSION = "0.5.0";
 const here = dirname(fileURLToPath(import.meta.url));
 
 function readAsset(rel: string): string {
@@ -117,7 +118,7 @@ export function createServer(ctx: ServerDeps): McpServer {
     {
       capabilities: { tools: {}, resources: {}, prompts: {}, logging: {} },
       instructions:
-        "EVE Online fitting tools backed by a deterministic dogma engine (Pyfa-parity numbers). Typical flow: search_types / browse_market → compute_fit (EFT text, DNA or FitRequest JSON; names accepted) → compare_fits / what_if → suggest_modules / optimize_fit; compute_graph (list_graphs) for Pyfa graphs; price_fit / get_prices for market prices. Every tool is stateless: pass the whole fit each time. Skills default to all V unless `skills` is given. Read exfa://guide/fitting for the workflow and exfa://schema/fit-request for the request format.",
+        "EVE Online fitting tools backed by a deterministic dogma engine (Pyfa-parity numbers). Typical flow: search_types / browse_market → compute_fit (EFT text, DNA or FitRequest JSON; names accepted) → compare_fits / what_if → suggest_modules / optimize_fit; compute_group for a fleet with remote repairs, command bursts, ewar and opponents; compute_graph (list_graphs) for Pyfa graphs; price_fit / get_prices for market prices. Every tool is stateless: pass the whole fit each time. Skills default to all V unless `skills` is given. Read exfa://guide/fitting for the workflow and exfa://schema/fit-request for the request format.",
     },
   );
 
@@ -361,6 +362,16 @@ export function createServer(ctx: ServerDeps): McpServer {
     }),
   );
 
+  const callBatch = async (request: Record<string, unknown>): Promise<any> => {
+    try {
+      return await ctx.engine.call<Record<string, unknown>>("batch", request);
+    } catch (e: any) {
+      if (isUnknownMethod(e))
+        throw Object.assign(new Error(`the engine has no \`batch\` method (docs/23); update EXFA-Engine (engine: ${(await ctx.engine.meta().catch(() => ({}) as any)).engine ?? "?"})`), { code: "UNKNOWN_METHOD" });
+      throw e;
+    }
+  };
+
   server.registerTool(
     "compute_batch",
     {
@@ -375,16 +386,50 @@ export function createServer(ctx: ServerDeps): McpServer {
     },
     wrap(async (a) => {
       const { request, notes } = await prepareBatch(ctx, a.request, a.skills);
-      let resp: any;
-      try {
-        resp = await ctx.engine.call<Record<string, unknown>>("batch", request);
-      } catch (e: any) {
-        if (isUnknownMethod(e))
-          throw Object.assign(new Error(`the engine has no \`batch\` method (docs/23); update EXFA-Engine (engine: ${(await ctx.engine.meta().catch(() => ({}) as any)).engine ?? "?"})`), { code: "UNKNOWN_METHOD" });
-        throw e;
-      }
+      const resp = await callBatch(request);
       const out = notes.length ? { ...resp, notes } : resp;
       return ok(out, batchTable(resp));
+    }),
+  );
+
+  server.registerTool(
+    "compute_group",
+    {
+      title: "Simulate a fleet against opponents",
+      description:
+        "Several ships at once with everything they do to each other, in one engine call. `ships`: any fits (EFT, DNA or FitRequest) with an id, a side (friendly / hostile) and a count for identical ships. `relations`: kind=project (source's modules / drones / fighters act on each target: remote repair, cap transfer, webs, scrams, neuts, ECM, damps …; `items` picks some by name or id m0 / d0 / f0, default all), kind=command (source's command bursts boost the targets), kind=attack (source shoots the targets; distance_m, params.tgt_speed_pct / tgt_angle_deg / atk_speed_pct …). `amount` = source ships per target ship, default the whole stack. Returns totals per side, damage taken / repairs / estimated time to kill per attacked ship, metrics per ship and diagnostics (e.g. one repairer assigned to two targets).",
+      inputSchema: {
+        ships: z.array(FitInputObject.extend({
+          id: z.string().min(1).describe("used by the relations"),
+          label: z.string().optional(),
+          side: z.enum(["friendly", "hostile"]).optional().describe("default friendly"),
+          count: z.number().int().min(1).optional().describe("identical ships, default 1"),
+        })).min(1).max(100),
+        relations: z.array(z.object({
+          id: z.string().optional(),
+          kind: z.enum(["project", "command", "attack"]),
+          source: z.string().describe("ship id"),
+          targets: z.array(z.string()).min(1).describe("ship ids"),
+          items: z.array(z.union([z.string(), z.number().int()])).optional().describe("project: item names, type ids or ids like m0 on the source; default every item that acts on others"),
+          amount: z.number().positive().optional().describe("source ships acting on each target ship; default all of the stack"),
+          distance_m: z.number().min(0).optional(),
+          area: z.boolean().optional().describe("project: hits every target at once (burst projectors)"),
+          params: z.record(z.string(), z.any()).optional().describe("attack: engine damage-scenario inputs, e.g. {tgt_speed_pct:100, tgt_angle_deg:90}"),
+          settings: z.record(z.string(), z.any()).optional().describe("attack: engine graph settings"),
+          enabled: z.boolean().optional(),
+        })).optional(),
+        skills: fitInputShape.skills.describe("default skills for every ship without its own (default all_5)"),
+        metrics: z.array(z.string()).optional().describe(`metric keys per ship (list_presets kind=metrics); default ${GROUP_METRICS.join(", ")}`),
+        detail: z.enum(["summary", "full"]).optional().describe("full adds the complete engine stats of every ship"),
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    wrap(async (a) => {
+      const metrics = a.metrics?.length ? a.metrics : GROUP_METRICS;
+      metrics.forEach(metric);
+      const group = await prepareGroup(ctx, a);
+      const out = groupResult(group, await callBatch(group.compiled.request as unknown as Record<string, unknown>), metrics, a.detail === "full");
+      return ok(out, groupText(group, out));
     }),
   );
 

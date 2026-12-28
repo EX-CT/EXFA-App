@@ -12,7 +12,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { Dataset } from "../dataset.js";
 import { browseMarket, resolveGroup, variations } from "../market.js";
 import { fitItems, PriceService, priceConfig } from "../prices.js";
-import { call, callErr, connect, DATASET, ALT_BIN, haveEngine, RIFTER_EFT } from "./helpers.js";
+import { near, call, callErr, connect, DATASET, ALT_BIN, haveEngine, RIFTER_EFT } from "./helpers.js";
 
 const ds = existsSync(DATASET) ? new Dataset(DATASET) : null;
 const hasMarket = !!ds && ds.marketGroups.size > 0;
@@ -326,6 +326,36 @@ describe("graphs and passthrough features (engine)", { skip: !haveEngine && "eng
     const one = await call(c, "compute_fit", { fit: { ship: "Rifter", modules: ["125mm Gatling AutoCannon II, EMP S", "125mm Gatling AutoCannon II, EMP S"] }, detail: "full", sections: ["offense"] });
     assert.equal(b.results[0].stats["offense.total.dps.total"], one.offense.total.dps.total);
     assert.ok(b.results[0].delta["offense.total.dps.total"] > 0);
+  });
+
+  test("mcp.features.compute-group: compute_group simulates both sides: repairs and webs land, attacks add up, over-assignment is reported", async (t) => {
+    const ships = [
+      { id: "dps", eft: RIFTER_EFT, count: 2 },
+      { id: "logi", fit: { ship: "Exequror", modules: ["Medium Remote Armor Repairer II", "Medium Remote Armor Repairer II"] } },
+      { id: "foe", eft: RIFTER_EFT, side: "hostile" },
+    ];
+    const attack = { kind: "attack", source: "dps", targets: ["foe"], distance_m: 1000 };
+    const r: any = await c.callTool({ name: "compute_group", arguments: { ships, relations: [attack] } });
+    if (r.isError && /UNKNOWN_METHOD/.test(r.content[0].text)) return t.todo("engine without docs/23 batch (EXFA-Engine before 197223f)");
+    assert.ok(!r.isError, r.content?.[0]?.text);
+    const plain = r.structuredContent;
+    const ship = (g: any, id: string) => g.ships.find((x: any) => x.id === id);
+    const one = await call(c, "compute_fit", { eft: RIFTER_EFT });
+    assert.equal(ship(plain, "dps").metrics.dps, one.metrics.dps, "a ship nobody touches equals compute_fit");
+    near(plain.sides[0].dps, 2 * one.metrics.dps, "side total counts the stack");
+    const hit = plain.engagements[0];
+    assert.equal(hit.target, "foe");
+    near(hit.dps, 2 * hit.attackers[0].dps, "two attackers");
+    assert.match(r.content[0].text, /foe: takes \d+ DPS from dps x2/);
+
+    const web = { kind: "project", source: "dps", targets: ["foe"], items: ["Stasis Webifier II"], amount: 1, distance_m: 5000 };
+    const rep = { kind: "project", source: "logi", targets: ["foe"], items: ["m0"], distance_m: 1000 };
+    const g = await call(c, "compute_group", { ships, relations: [attack, web, rep] });
+    assert.ok(ship(g, "foe").metrics.speed < ship(plain, "foe").metrics.speed * 0.6, "web slows the target");
+    assert.ok(g.engagements[0].repair > hit.repair + 10, "remote repair reaches the target");
+    assert.deepEqual(g.diagnostics.filter((d: any) => d.severity !== "info"), []);
+    const over = await call(c, "compute_group", { ships, relations: [{ ...rep, targets: ["dps", "foe"] }] });
+    assert.ok(over.diagnostics.some((d: any) => d.code === "ITEM_OVER_ASSIGNED"));
   });
 
   test("mcp.features.compute-graph-stats: compute_graph: lock time and mobility agree with the fit stats; damage vs a target profile", async (t) => {

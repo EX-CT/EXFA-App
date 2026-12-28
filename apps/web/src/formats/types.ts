@@ -23,7 +23,7 @@ export interface StructuredFit {
   cargo: { type_id: number; quantity: number }[];
 }
 
-/** Import formats supported by EXFA Engine v0.2.0 `format_import`. */
+/** Import formats supported by EXFA Engine's `format_import`. */
 export type ImportFormat = 'auto' | 'eft' | 'dna' | 'dna_alt' | 'dna_link' | 'esi' | 'xml' | 'eftcfg';
 export type ExportFormat = 'eft' | 'dna' | 'esi' | 'xml' | 'multibuy' | 'shipstats';
 export interface ParseResult { /** detected kind, e.g. "EFT", "DNA", "JSON", "XML" */ kind: string; fits: StructuredFit[]; warnings: string[] }

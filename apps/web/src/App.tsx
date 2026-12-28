@@ -411,7 +411,8 @@ export default function App() {
   const setLang = (l: 'en' | 'zh') => { if (ds) ds.lang = l; update((s) => ({ ...s, settings: { ...s.settings, lang: l } })); };
   if (ds) ds.lang = settings.lang;
   setUiLang(settings.lang);
-  const setDockHeight = (dockHeight: number) => update((s) => ({ ...s, settings: { ...s.settings, dockHeight } }));
+  const dockKey = dockTab === 'groups' ? 'groupsHeight' : 'dockHeight';
+  const setDockHeight = (height: number) => update((s) => ({ ...s, settings: { ...s.settings, [dockKey]: height } }));
   const setInfoHeight = (infoHeight: number) => update((s) => ({ ...s, settings: { ...s.settings, infoHeight } }));
   const updateSettings = (patch: Partial<typeof settings>) => update((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
   const beginResize = (e: ReactPointerEvent<HTMLDivElement>, area: 'dock' | 'info') => {
@@ -419,10 +420,10 @@ export default function App() {
     const box = document.querySelector(area === 'dock' ? '.center' : '.left');
     if (!box) return;
     const startY = e.clientY, rect = box.getBoundingClientRect();
-    const start = area === 'dock' ? settings.dockHeight : settings.infoHeight;
+    const start = area === 'dock' ? settings[dockKey] : settings.infoHeight;
     const move = (ev: globalThis.PointerEvent) => {
       const delta = startY - ev.clientY;
-      if (area === 'dock') setDockHeight(Math.max(18, Math.min(76, start + delta / rect.height * 100)));
+      if (area === 'dock') setDockHeight(Math.max(18, Math.min(dockTab === 'groups' ? 92 : 76, start + delta / rect.height * 100)));
       else setInfoHeight(Math.max(96, Math.min(rect.height * 0.62, start + delta)));
     };
     const end = () => {
@@ -496,7 +497,7 @@ export default function App() {
                 : <p className="muted">{t('No fit selected.')}</p>}
           </div>
           <div className="dock-resize" onPointerDown={(e) => beginResize(e, 'dock')} onDoubleClick={() => updateSettings({ dockCollapsed: !settings.dockCollapsed })} title={t('Drag to resize dock')} />
-          <section className={`dock${settings.dockCollapsed ? ' collapsed' : ''}`} style={{ height: settings.dockCollapsed ? 26 : `${settings.dockHeight}%` }}>
+          <section className={`dock${settings.dockCollapsed ? ' collapsed' : ''}`} style={{ height: settings.dockCollapsed ? 26 : `${settings[dockKey]}%` }}>
             <div className="dock-head">
               <Tabs tabs={[
                 ['strip', t('Compare strip')], ['graphs', t('Graphs')], ['compare', t('Fit compare')],
@@ -543,7 +544,7 @@ export default function App() {
         </> : <p className="muted">{t('No fit selected')}</p>}</aside>
       </main>
       <footer className="muted">
-        {t('EXFA Engine v0.2.0 · WASM-only. Data:')} <a href="https://github.com/EX-CT/EXFA-Data/releases">EX-CT/EXFA-Data</a> {t('release')}.
+        {t('EXFA Engine · WASM-only. Data:')} <a href="https://github.com/EX-CT/EXFA-Data/releases">EX-CT/EXFA-Data</a> {t('release')}.
         {t('EVE Online data © CCP hf.')} · <a href="https://github.com/EX-CT/EXFA-App">{t('source')}</a>
         {build && <> · {t('build')} <a href={build.run}>{build.web}</a> ({build.built_at?.replace('T', ' ').replace(/:\d\dZ$/, ' UTC')}) · {t('dataset')} {build.dataset_tag} · {t('engine')} <a href={build.engine_release_url}>{build.engine_release ?? 'n/a'}</a></>}
       </footer>

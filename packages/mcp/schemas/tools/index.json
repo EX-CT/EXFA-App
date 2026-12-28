@@ -90,6 +90,16 @@
     }
   },
   {
+    "name": "compute_group",
+    "title": "Simulate a fleet against opponents",
+    "description": "Several ships at once with everything they do to each other, in one engine call. `ships`: any fits (EFT, DNA or FitRequest) with an id, a side (friendly / hostile) and a count for identical ships. `relations`: kind=project (source's modules / drones / fighters act on each target: remote repair, cap transfer, webs, scrams, neuts, ECM, damps …; `items` picks some by name or id m0 / d0 / f0, default all), kind=command (source's command bursts boost the targets), kind=attack (source shoots the targets; distance_m, params.tgt_speed_pct / tgt_angle_deg / atk_speed_pct …). `amount` = source ships per target ship, default the whole stack. Returns totals per side, damage taken / repairs / estimated time to kill per attacked ship, metrics per ship and diagnostics (e.g. one repairer assigned to two targets).",
+    "annotations": {
+      "readOnlyHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "compare_fits",
     "title": "Compare fits",
     "description": "Compute several fits in one batch and return a metric × fit table with deltas vs the first fit (markdown + JSON). Shared skills/damage/target profiles apply to every fit unless a fit sets its own.",

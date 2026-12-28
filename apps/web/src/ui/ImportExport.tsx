@@ -180,7 +180,7 @@ export function ImportExport({ ds, fit, lib, stats, calc, wsId, onImport, onLib 
           <button className="export-group" disabled={!groupId} title={t('Group with its actor fits and dependencies as exfa/package@1')} onClick={exportGroup}>{t('Export group (.exfa.json)')}</button>
         </div>
       )}
-      <p className="hint formats-provider" data-provider="engine-wasm">{t('Formats are provided by Engine v0.2.0 WASM RPC.')}</p>
+      <p className="hint formats-provider" data-provider="engine-wasm">{t('Formats are provided by the EXFA Engine.')}</p>
       {busy && <span className="muted">{t('engine computing…')}</span>}
       {msg && <p className="muted">{msg}</p>}
       <span className="sr-only" aria-hidden>{stats?.meta?.engine ?? ''}</span>

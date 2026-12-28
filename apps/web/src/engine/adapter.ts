@@ -39,7 +39,7 @@ class WorkerEngine implements Engine {
   private w: Worker | null = null;
   private seq = 0;
   private pending = new Map<number, { ok: (v: any) => void; err: (e: Error) => void }>();
-  readonly info: EngineInfo = { id: 'wasm-worker', label: 'EXFA Engine v0.2.2 · WebAssembly worker' };
+  readonly info: EngineInfo = { id: 'wasm-worker', label: 'EXFA Engine · WebAssembly worker' };
   private readonly initMsg: Record<string, unknown>;
   constructor(initMsg: Record<string, unknown>) { this.initMsg = initMsg; }
 

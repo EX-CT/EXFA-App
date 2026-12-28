@@ -48,7 +48,7 @@ graphs, prices, and fit-format conversions through the released EXFA Engine WASM
 
 ## Engine (WASM-only)
 
-The App uses the EXFA Engine v0.2.0 WASM worker as its only compute backend. A single worker handles calculations,
+The App uses the EXFA Engine WASM worker as its only compute backend. A single worker handles calculations,
 graphs, prices, and format RPCs; the App does not select or fall back to native, TypeScript, or HTTP engines.
 The About popover reports the Engine release, dataset provenance, and measured dataset / Engine / first-calculation
 startup times.
@@ -66,7 +66,7 @@ npm test                                                             # unit test
 
 ## Deployment
 `.github/workflows/pages.yml` runs on push, by hand, and every 6 h:
-1. Download the latest EXFA-Data SDE dataset and the Engine WASM pinned to v0.2.0.
+1. Download the Engine WASM pinned in `/engine.lock` and the EXFA-Data dataset that release was built from (`sde_tag` in its `release.json`), so the item browser and the engine always use the same game data.
 2. Build the App using the `/EXFA-App/` Pages base path.
 3. Run the TypeScript checks, unit tests, browser smoke and end-to-end gates, then the Engine graph and benchmark suites against the same browser WASM worker. Any failure stops deployment.
 4. Deploy to GitHub Pages.
@@ -80,7 +80,7 @@ npm test                                                             # unit test
   [src/test/fixtures/README.md](src/test/fixtures/README.md)); it is data only.
 * Test ids: unit tests are named `web.unit.<slug>: …`, e2e checks `web.e2e.<slug>: …`; [docs/test-ids.md](docs/test-ids.md)
   maps the e2e ids to the names used before.
-* CI (`pages.yml`) gates the deploy on the Engine v0.2.0 WASM build, unit tests, the WASM-worker e2e,
+* CI (`pages.yml`) gates the deploy on the pinned Engine WASM, unit tests, the WASM-worker e2e,
   the bench 1.9.0 corpus (331 cases), the graphs 0.4 suite, and the full eve-dogma-bench `pending-1.11` suite set
   (`BENCH_SUITES_SHA`; `tools/run_all_suites.sh tools/browser-engine.mjs`: core, ext, ext_rpc, batch, effects, graphs,
   cap, mutated, formats) in the browser build, gated by `check_no_regress.py --baseline baselines/f.json`; the per-suite

@@ -33,6 +33,7 @@ through `compute_fit detail:"full"`, case ids `mcp-bench.<suite>.<case>`, must m
 | `mcp.features.price-passthrough` | compute_fit sends docs/23 price inputs to the engine and returns its price block verbatim | ENG-PRICE-001, PRC-003 |
 | `mcp.features.provenance` | compute_fit and compute_batch return the engine's provenance (sde_build, sde_hash, price_source, snapshot_time) | ENG-PRICE-001 |
 | `mcp.features.compute-batch` | compute_batch passes the BatchRequest to the engine; results equal compute_fit one by one | ENG-BATCH-001 |
+| `mcp.features.compute-group` | compute_group simulates both sides: repairs and webs land, attacks add up, over-assignment is reported |  |
 | `mcp.features.compute-graph-stats` | compute_graph: lock time and mobility agree with the fit stats; damage vs a target profile |  |
 | `mcp.features.compute-graph-target` | compute_graph: target fit, default x range, errors |  |
 | `mcp.features.projected-environment` | projected (stasis webifier) and environment (beacon) | ENG-PROJ-001, ENG-ENV-001 |
@@ -96,6 +97,7 @@ through `compute_fit detail:"full"`, case ids `mcp-bench.<suite>.<case>`, must m
 | `mcp.unit.lenient-normalise` | lenient fit normalisation and hash |  |
 | `mcp.unit.empty-nested-arrays` | empty fleet.booster_fits / projected / buffs are accepted at every depth | ENG-PROJ-003, ENG-FLT-002 |
 | `mcp.unit.price-inputs` | docs/23 price_overrides / prices / price go onto the FitRequest; names resolved, no pricing math | ENG-PRICE-001 |
+| `mcp.unit.group-prepare` | compute_group resolves ships and item names, assigns item ids and rejects relations that cannot be used |  |
 | `mcp.unit.batch-prepare` | compute_batch normalises fit sources and names only; the rest of the BatchRequest is verbatim | ENG-BATCH-001 |
 | `mcp.unit.batch-table` | markdown view of a BatchResponse (values, deltas, per-fit errors) | ENG-BATCH-001 |
 | `mcp.unit.projected-fighter-default-quantity` | no quantity is left to the engine (full squadron); explicit counts kept | ENG-PROJ-002 |

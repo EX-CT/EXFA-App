@@ -10,6 +10,7 @@ import { Dataset } from "../dataset.js";
 import { exportDna, parseDna } from "../dna.js";
 import { normalizeFit, requestHash } from "../fit.js";
 import { applyPriceInputs } from "../pricing-input.js";
+import { prepareGroup } from "../group.js";
 import { batchTable, prepareBatch } from "../batch.js";
 import { goalScore, metric } from "../metrics.js";
 import { implantSets } from "../profiles.js";
@@ -127,6 +128,29 @@ describe("dataset index", { skip: !existsSync(DATASET) && "dataset missing" }, (
     const untouched: Record<string, any> = { ship: { type_id: 587 } };
     applyPriceInputs(ds, untouched, {});
     assert.deepEqual(untouched, { ship: { type_id: 587 } });
+  });
+
+  test("mcp.unit.group-prepare: compute_group resolves ships and item names, assigns item ids and rejects relations that cannot be used", async () => {
+    const ctx = { ds, engine: noEngine, defaultSkillLevel: 5, maxBatch: 10 };
+    const ships = [
+      { id: "web", fit: { ship: "Rifter", modules: ["Stasis Webifier II", "125mm Gatling AutoCannon II, EMP S"] }, count: 2 },
+      { id: "foe", dna: "587:2873;1::", side: "hostile" as const, skills: 3 },
+    ];
+    const { compiled } = await prepareGroup(ctx, {
+      ships,
+      relations: [
+        { kind: "project", source: "web", targets: ["foe"], items: ["Stasis Webifier II"], distance_m: 5000 },
+        { kind: "attack", source: "web", targets: ["foe"], distance_m: 1000 },
+      ],
+    });
+    const [web, foe] = compiled.request.fits;
+    assert.equal(foe.fit.character.skills.default_level, 3);
+    assert.deepEqual(foe.fit.projected.map((p: any) => [p.amount, p.distance_m, p.select.module_ids]), [[2, 5000, ["m0"]]]);
+    assert.equal((web.fit as any).scenarios.length, 1);
+    assert.deepEqual(compiled.actors.map((a) => [a.id, a.side, a.count]), [["web", "friendly", 2], ["foe", "hostile", 1]]);
+    const bad = (r: any) => prepareGroup(ctx, { ships, relations: [{ kind: "project", source: "web", targets: ["foe"], ...r }] });
+    await assert.rejects(bad({ items: ["Warp Scrambler II"] }), (e: any) => e.code === "BAD_REQUEST" && e.path === "relations/0/items");
+    await assert.rejects(bad({ targets: ["nobody"] }), (e: any) => e.code === "BAD_REQUEST" && e.path === "relations/0");
   });
 
   test("mcp.unit.batch-prepare: compute_batch normalises fit sources and names only; the rest of the BatchRequest is verbatim", async () => {
