@@ -1,9 +1,10 @@
 // File-level library transfer: format toFiles/fromFiles (library.exfa.json index + one .exfa.json document per fit,
 // folders mapped to directories) packed as a zip via fflate, or written to / read from a picked directory.
 import { strToU8, strFromU8, zipSync, unzipSync } from 'fflate';
-import { fromFiles, packageFit, toFiles, type FormatFile, type Package } from '@exfa/format';
-import { normFolder, packageToFile } from '../fit/library';
+import { openFolder, packageFit, readFolder, syncFolder, toFiles, type FolderIO, type FolderProblem, type FormatFile, type Package } from '@exfa/format';
+import { mergeWorkspaces, normFolder, packageToFile, type WsFields } from '../fit/library';
 import type { FitDoc, Library } from '../fit/model';
+import { t } from '../i18n';
 
 export const LIBRARY_ZIP_NAME = 'exfa-library.zip';
 
@@ -18,7 +19,7 @@ export function docToFile(lib: Library, doc: FitDoc): FormatFile {
   return folder ? { ...file, path: `${folder}/${file.path}` } : file;
 }
 
-/** Splits a file set into exfa/package@1 documents and regular library files (for fromFiles). */
+/** Splits a file set into exfa/package@1 documents and regular library files (for filesToLibrary). */
 export function splitPackages(files: FormatFile[]): { packages: Package[]; files: FormatFile[] } {
   const packages: Package[] = [];
   const rest: FormatFile[] = [];
@@ -31,8 +32,18 @@ export function splitPackages(files: FormatFile[]): { packages: Package[]; files
   return { packages, files: rest };
 }
 
-/** Parse a `toFiles` set back into a library (folders come from the document paths). */
-export const filesToLibrary = (files: FormatFile[]): Library => fromFiles(files);
+/** Library files -> library (folders come from the paths). Files that cannot be read are listed, not fatal. */
+export function filesToLibrary(files: FormatFile[]): { library: Library; problems: FolderProblem[] } {
+  const { library, problems } = readFolder(files);
+  return { library: library as Library, problems };
+}
+
+/** What to tell the user about the files `filesToLibrary` left out. */
+export function problemNotes(problems: FolderProblem[]): string[] {
+  const bad = problems.filter((p) => p.code !== 'DUPLICATE_ID'), copies = problems.length - bad.length;
+  return [...(bad.length ? [`${t('not readable')}: ${bad.map((p) => p.path).join(', ')}`] : []),
+    ...(copies ? [`${copies} ${t('older copies of the same fit were ignored')}`] : [])];
+}
 
 /** Zip a whole library (stored, deterministic order from toFiles). */
 export function zipLibrary(lib: Library): Uint8Array {
@@ -52,43 +63,80 @@ export const isZip = (bytes: Uint8Array) => bytes.length > 3 && bytes[0] === 0x5
 // ---- File System Access API (Chromium): export to / import from a real folder. Hidden when unsupported. ----
 export const dirPickerSupported = () => typeof (window as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function';
 
-interface DirHandle { kind: 'directory'; name: string; getDirectoryHandle: (name: string, o?: { create?: boolean }) => Promise<DirHandle>; getFileHandle: (name: string, o?: { create?: boolean }) => Promise<FileHandle>; values: () => AsyncIterable<DirHandle | FileHandle>; }
-interface FileHandle { kind: 'file'; name: string; getFile: () => Promise<File>; createWritable: () => Promise<{ write: (d: unknown) => Promise<void>; close: () => Promise<void> }>; }
+interface DirHandle {
+  kind: 'directory'; name: string;
+  getDirectoryHandle: (name: string, o?: { create?: boolean }) => Promise<DirHandle>;
+  getFileHandle: (name: string, o?: { create?: boolean }) => Promise<FileHandle>;
+  removeEntry: (name: string) => Promise<void>;
+  values: () => AsyncIterable<DirHandle | FileHandle>;
+}
+interface FileHandle { kind: 'file'; name: string; getFile: () => Promise<{ text: () => Promise<string> }>; createWritable: () => Promise<{ write: (d: unknown) => Promise<void>; close: () => Promise<void> }>; }
 
 /** showDirectoryPicker, typed loosely (not yet in lib.dom). */
 export const pickDir = (mode: 'read' | 'readwrite'): Promise<DirHandle> =>
   (window as unknown as { showDirectoryPicker: (o: { mode: string }) => Promise<DirHandle> }).showDirectoryPicker({ mode });
 
-const dirAt = async (root: DirHandle, path: string, create: boolean): Promise<DirHandle> => {
-  let dir = root;
-  for (const part of path.split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(part, { create });
-  return dir;
-};
+const notFound = (e: unknown) => (e as DOMException)?.name === 'NotFoundError';
 
-/** Writes the toFiles set into a picked directory (folders become subdirectories). */
-export async function writeLibraryToDir(lib: Library, dir: DirHandle): Promise<number> {
-  let n = 0;
-  for (const file of libraryToFiles(lib)) {
-    const slash = file.path.lastIndexOf('/');
-    const target = slash < 0 ? dir : await dirAt(dir, file.path.slice(0, slash), true);
-    const handle = await target.getFileHandle(file.path.slice(slash + 1), { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(file.text);
-    await writable.close();
-    n++;
-  }
-  return n;
+/** File access for the format package's library folder (docs/library-folder.md in EXFA-Format). */
+export function dirIO(root: DirHandle): FolderIO {
+  const at = async (path: string, create = false): Promise<[DirHandle[], string]> => {
+    const parts = path.split('/'), name = parts.pop()!;
+    const dirs = [root];
+    for (const part of parts) dirs.push(await dirs[dirs.length - 1].getDirectoryHandle(part, { create }));
+    return [dirs, name];
+  };
+  const list = async (dir: DirHandle, prefix: string): Promise<FormatFile[]> => {
+    const files: FormatFile[] = [];
+    for await (const entry of dir.values()) {
+      const path = prefix + entry.name;
+      if (entry.kind === 'directory') { if (!entry.name.startsWith('.')) files.push(...await list(entry, `${path}/`)); }
+      else if (entry.name.endsWith('.exfa.json') || (/^groups\//i.test(path) && entry.name.endsWith('.json'))) files.push({ path, text: await (await entry.getFile()).text() });
+    }
+    return files;
+  };
+  return {
+    list: () => list(root, ''),
+    async read(path) {
+      try {
+        const [dirs, name] = await at(path);
+        return await (await (await dirs[dirs.length - 1].getFileHandle(name)).getFile()).text();
+      } catch (e) { if (notFound(e)) return null; throw e; }
+    },
+    // The browser writes to a temporary file and swaps it in on close().
+    async write(path, text) {
+      const [dirs, name] = await at(path, true);
+      const writable = await (await dirs[dirs.length - 1].getFileHandle(name, { create: true })).createWritable();
+      await writable.write(text);
+      await writable.close();
+    },
+    async remove(path) {
+      const [dirs, name] = await at(path);
+      await dirs[dirs.length - 1].removeEntry(name);
+      const names = path.split('/');
+      // Fails when something is left in the directory, which is what we want.
+      try { for (let i = dirs.length - 1; i > 0; i--) await dirs[i - 1].removeEntry(names[i - 1]); } catch { /* not empty */ }
+    },
+  };
 }
 
-/** Reads every .exfa.json (+ the library index) in a picked directory tree into a toFiles set. */
-export async function readLibraryFromDir(dir: DirHandle, prefix = ''): Promise<FormatFile[]> {
-  const files: FormatFile[] = [];
-  for await (const entry of dir.values()) {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.kind === 'directory') files.push(...await readLibraryFromDir(entry as DirHandle, path));
-    else if (entry.name.endsWith('.exfa.json')) files.push({ path, text: await (await (entry as FileHandle).getFile()).text() });
-  }
-  return files;
+export interface FolderExport { written: number; removed: number; /** fits that are only in the folder */ onlyThere: number; /** fits with a later version in the folder */ newerThere: number; problems: number }
+
+/** Exports the library into a folder that may already hold one: renamed fits leave no old file, fits that are only
+ *  there stay, and the later version of a fit wins. */
+export async function writeLibraryToDir(lib: Library, dir: DirHandle): Promise<FolderExport> {
+  const io = dirIO(dir);
+  const there = await openFolder(io);
+  const workspaces = mergeWorkspaces((there.library as WsFields).workspaces, (lib as WsFields).workspaces);
+  const r = await syncFolder(io, null, { ...lib, workspaces } as Library, 'newer');
+  return {
+    written: r.written.length, removed: r.removed.length, problems: r.folder.problems.length,
+    onlyThere: Object.keys(there.library.fits).filter((id) => !lib.fits[id]).length,
+    newerThere: r.conflicts.filter((c) => c.kind === 'fits' && c.kept === 'disk').length,
+  };
 }
+
+/** Reads the library files of a picked directory tree. */
+export const readLibraryFromDir = (dir: DirHandle): Promise<FormatFile[]> => dirIO(dir).list();
 
 export type { DirHandle };

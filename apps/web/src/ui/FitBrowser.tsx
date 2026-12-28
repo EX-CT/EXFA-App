@@ -15,7 +15,7 @@ import {
 } from '../fit/library';
 import { exportFits, importFits, libraryFromStructured } from '../formats';
 import { importPyfaDb, isSqlite } from '../formats/pyfadb';
-import { filesToLibrary, isZip, splitPackages, unzipFiles } from '../formats/zipfiles';
+import { filesToLibrary, isZip, problemNotes, splitPackages, unzipFiles } from '../formats/zipfiles';
 import { seedDemoWorkspace } from '../data/demo';
 import { saveUserImplantSets, userImplantSets } from '../data/sdePresets';
 import type { StoreStatus } from '../store';
@@ -257,10 +257,11 @@ export function FitBrowser({ ds, lib, activeId, status, wsId, onWs, onOpenGroup,
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (isZip(bytes)) {
           const { packages, files: ff } = splitPackages(unzipFiles(bytes));
-          const m = mergeLibrary(l, filesToLibrary(ff), wsId);
+          const { library, problems } = filesToLibrary(ff);
+          const m = mergeLibrary(l, library, wsId);
           l = m.lib; total += m.added.length + m.updated.length; first ??= m.added[0] ?? m.updated[0] ?? null;
           for (const p of packages) { const r = importPackage(l, p, wsId); l = r.lib; }
-          notes.push(`${file.name}: zip, ${m.added.length} ${t('added')}, ${m.updated.length} ${t('updated')}, ${m.skipped.length} ${t('skipped')}${packages.length ? `, ${packages.length} ${t('package(s)')}` : ''}`);
+          notes.push(`${file.name}: zip, ${m.added.length} ${t('added')}, ${m.updated.length} ${t('updated')}, ${m.skipped.length} ${t('skipped')}${[...(packages.length ? [`${packages.length} ${t('package(s)')}`] : []), ...problemNotes(problems)].map((x) => `, ${x}`).join('')}`);
           continue;
         }
         if (isSqlite(bytes)) {

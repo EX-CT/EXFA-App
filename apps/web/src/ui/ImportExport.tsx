@@ -1,6 +1,6 @@
 // Import and export content for the center dock. Fit text formats (EFT, DNA, ESI JSON, XML, multibuy) go through the
 // Engine WASM RPC; documents and whole libraries use the format package: single .exfa.json documents, zip archives and
-// picked folders all map through toFiles/fromFiles, and every JSON import goes through migrate + mergeLibrary.
+// picked folders all map through the format's library folder, and every JSON import goes through migrate + mergeLibrary.
 import { useState } from 'react';
 import { t } from '../i18n';
 import { migrateFitDocument, packageGroup, type Package } from '@exfa/format';
@@ -10,7 +10,7 @@ import type { FitStats } from '../engine/adapter';
 import { entityWs, importPackage, mergeLibrary, packageToFile, parseBackup } from '../fit/library';
 import { exportFit, exportShipstats, importFits, type ExportFormat } from '../formats';
 import { isSqlite } from '../formats/pyfadb';
-import { dirPickerSupported, docToFile, filesToLibrary, isZip, pickDir, readLibraryFromDir, splitPackages, unzipFiles, writeLibraryToDir, zipLibrary } from '../formats/zipfiles';
+import { dirPickerSupported, docToFile, filesToLibrary, isZip, pickDir, problemNotes, readLibraryFromDir, splitPackages, unzipFiles, writeLibraryToDir, zipLibrary } from '../formats/zipfiles';
 import { notify } from './notify';
 
 const EXPORTS: [ExportFormat, string][] = [['eft', 'Export EFT'], ['dna', 'Export DNA'], ['esi', 'Export ESI JSON'], ['xml', 'Export XML'], ['multibuy', 'Export multibuy'], ['shipstats', 'Export ship stats']];
@@ -51,8 +51,12 @@ export function ImportExport({ ds, fit, lib, stats, calc, wsId, onImport, onLib 
     const { packages, files: rest } = splitPackages(files);
     let l = lib;
     let added = 0, updated = 0, skipped = 0;
-    if (rest.length) { const m = mergeLibrary(l, filesToLibrary(rest), wsId); l = m.lib; added = m.added.length; updated = m.updated.length; skipped = m.skipped.length; }
     const issues: string[] = [];
+    if (rest.length) {
+      const { library, problems } = filesToLibrary(rest);
+      const m = mergeLibrary(l, library, wsId); l = m.lib; added = m.added.length; updated = m.updated.length; skipped = m.skipped.length;
+      issues.push(...problemNotes(problems));
+    }
     for (const p of packages) { const r = importPackage(l, p, wsId); l = r.lib; issues.push(...r.issues); }
     onLib(l);
     const text = `${what}: ${t('导入')} ${added}，${t('更新')} ${updated}，${t('跳过')} ${skipped}${packages.length ? `，${packages.length} ${t('package(s)')}` : ''}${issues.length ? ` · ${t('warnings')}: ${issues.join('; ')}` : ''}`;
@@ -130,8 +134,10 @@ export function ImportExport({ ds, fit, lib, stats, calc, wsId, onImport, onLib 
   const exportDir = async () => {
     try {
       const dir = await pickDir('readwrite');
-      const n = await writeLibraryToDir(lib, dir);
-      setMsg(`${t('exported')}: ${n} ${t('files')} → ${dir.name ?? ''}`);
+      const r = await writeLibraryToDir(lib, dir);
+      setMsg([`${t('exported')} → ${dir.name ?? ''}: ${r.written} ${t('files written')}`, r.removed && `${r.removed} ${t('old files removed')}`,
+        r.onlyThere && `${r.onlyThere} ${t('fits that are only in the folder were kept')}`, r.newerThere && `${r.newerThere} ${t('fits are newer in the folder and were kept')}`,
+        r.problems && `${r.problems} ${t('files could not be read and were left alone')}`].filter(Boolean).join(' · '));
     } catch (e) { if ((e as DOMException).name !== 'AbortError') setMsg((e as Error).message); }
   };
   const importDir = async () => {
