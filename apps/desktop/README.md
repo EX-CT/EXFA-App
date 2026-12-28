@@ -1,7 +1,16 @@
 # EXFA Desktop
 
 Ship fitting for EVE Online as a native program: Rust, [GPUI](https://crates.io/crates/gpui) with GPUI Kit, and the EXFA engine
-compiled in. No browser, no server, no network access.
+compiled in. No browser, no server. The only network access: pictures of ships and items come from CCP's image server
+(`images.evetech.net`) and are kept in the user's cache folder; without a network the program works without pictures.
+
+It has two modes, switched in the top left corner:
+
+* **工作台** (workbench) is laid out like the web app: market, fits and records on the left; the fit in the middle, one line per module with
+  its numbers; all statistics on the right; below the fit, comparison of other versions, fits side by side, graphs and fleets.
+* **展示** (show) is for agents: a large, calm page with text, fits, comparisons, graphs and fleet fights that an agent puts there, through
+  the tool `show` of the [MCP server](../../packages/mcp) or by writing a file ([docs/show.md](docs/show.md)). The numbers are always
+  calculated by the program itself.
 
 * The library is a folder of `.exfa.json` files, by the rules in
   [library-folder.md](https://github.com/EX-CT/EXFA-Format/blob/main/docs/library-folder.md). Other programs can read and write it at the
@@ -9,6 +18,8 @@ compiled in. No browser, no server, no network access.
 * Shared fits are packages, by the rules in [sharing.md](https://github.com/EX-CT/EXFA-Format/blob/main/docs/sharing.md). EFT, DNA, ESI and
   XML can be imported too.
 * Fleets put your ships and an opponent's in one calculation: who attacks, webs, repairs or boosts whom.
+
+Not here yet, but in the web app: effects projected on a single fit, mutated modules, editing characters, drag and drop.
 
 The interface is in Chinese; items can be searched by Chinese and English name.
 
@@ -31,6 +42,10 @@ cargo run --release
 | `src/model.rs` | changes to a fit, text import and export |
 | `src/store.rs` | library in memory, undo, saving to the folder |
 | `src/stats.rs`, `src/fleet.rs` | engine calls and their results |
+| `src/compare.rs` | what-if versions, the metrics compared, graphs |
+| `src/show.rs` | pages of an agent |
+| `src/pictures.rs` | pictures of items, loaded in the background |
+| `build.rs` | Chinese names of market groups, groups and attributes, from the dataset |
 | `src/ui/` | the window |
 
 `cargo test` runs everything, the window included, without a screen. It cannot test an input method; check typing Chinese by hand

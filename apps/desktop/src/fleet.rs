@@ -60,6 +60,14 @@ fn describe(group: &Group, note: &GroupDiagnostic) -> String {
     actor.map_or_else(|| text.to_owned(), |actor| format!("{actor}：{text}"))
 }
 
+/// What a fit has that could act on other ships: item ids and types.
+pub fn items(document: &exfa_format::FitDocument) -> Vec<(String, u64)> {
+    let fit = &document.fit;
+    fit.modules.iter().filter(|module| crate::catalog::states(module.type_id).len() > 2).filter_map(|module| Some((module.id.clone()?, module.type_id)))
+        .chain(fit.drones.iter().filter_map(|drones| Some((drones.id.clone()?, drones.type_id))))
+        .chain(fit.fighters.iter().filter_map(|fighter| Some((fighter.id.clone()?, fighter.type_id)))).collect()
+}
+
 pub fn add_actor(group: &mut Group, library: &Library, fit: &str, side: GroupSide) {
     let name = library.fits.get(fit).map(|fit| fit.name.clone()).unwrap_or_default();
     group.actors.push(GroupActor {

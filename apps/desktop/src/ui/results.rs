@@ -1,38 +1,118 @@
-//! Right side: what the engine says.
+//! Right side: what the engine says, in the order of the web app.
 use super::*;
-use gpui_kit::component::{progress::Progress, scroll::ScrollableElement};
+use gpui_kit::component::scroll::ScrollableElement;
 
-pub(super) fn row(title: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App) -> Div {
-    h_flex().w_full().justify_between().gap_2().child(div().flex_none().text_color(cx.theme().muted_foreground).child(title.into())).child(div().text_right().child(value.into()))
+const LAYERS: [(&str, &str); 3] = [("shield", "护盾"), ("armor", "装甲"), ("hull", "结构")];
+const DAMAGE: [(&str, &str); 4] = [("em", "电磁"), ("thermal", "热能"), ("kinetic", "动能"), ("explosive", "爆炸")];
+
+/// Short facts next to each other, as many as fit on a line.
+fn facts(items: impl IntoIterator<Item = String>) -> Div {
+    h_flex().w_full().flex_wrap().gap_x(px(10.)).children(items)
+}
+
+/// A line of a small table: the name takes what the numbers leave.
+fn cells<T: Into<SharedString>>(name: impl IntoElement, width: f32, values: impl IntoIterator<Item = T>) -> Div {
+    h_flex().w_full().gap(px(3.)).child(div().flex_1().min_w_0().truncate().child(name)).children(values.into_iter().map(|value| number_cell(width, value)))
+}
+
+/// HP, effective HP and resistances of the three layers. Used by both modes.
+pub(super) fn layers(result: &Value) -> Div {
+    let colors = colors::damage();
+    v_flex().w_full().gap(px(2.))
+        .child(h_flex().w_full().gap(px(3.)).text_color(colors::muted()).child(div().w(px(30.)).flex_none()).child(number_cell(46., "血量")).child(number_cell(50., "有效"))
+            .children(DAMAGE.iter().zip(colors).map(|((_, name), color)| div().flex_1().text_center().text_color(color).child(*name))))
+        .children(LAYERS.map(|(layer, name)| h_flex().w_full().gap(px(3.)).child(div().w(px(30.)).flex_none().child(name))
+            .child(number_cell(46., stats::text(stats::number(result, &format!("/defense/hp/{layer}")), 0)))
+            .child(number_cell(50., stats::text(stats::number(result, &format!("/defense/ehp/{layer}")), 0)))
+            .children(DAMAGE.iter().zip(colors).map(|((kind, _), color)| resist(1.0 - stats::number(result, &format!("/defense/resonance/{layer}/{kind}")), color)))))
+}
+
+pub(super) fn capacitor(result: &Value) -> String {
+    let n = |path: &str| stats::number(result, path);
+    if result.pointer("/capacitor/stable") == Some(&Value::Bool(true)) { format!("稳定 {}%", stats::text(n("/capacitor/stable_percent"), 1)) }
+    else { format!("撑 {}", stats::duration(n("/capacitor/depletes_in_s"))) }
 }
 
 impl Main {
     pub(super) fn stats_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match &self.fit_result {
-            None => hint("正在计算…", cx),
-            Some(Err(problem)) => div().text_color(cx.theme().danger).child(format!("算不了：{problem}")),
-            Some(Ok(result)) => {
-                let problems = stats::problems(result);
-                let bars = [("CPU", "cpu"), ("能量栅格", "power"), ("校准值", "calibration"), ("无人机仓", "drone_bay"), ("无人机带宽", "drone_bandwidth"),
-                    ("炮台", "hardpoints/turret"), ("发射器", "hardpoints/launcher"), ("货柜舱", "cargo")];
-                v_flex().w_full().gap_4()
-                    .when(!problems.is_empty(), |view| view.child(v_flex().id("problems").gap_1().p_2().rounded(px(4.)).border_1().border_color(cx.theme().danger)
-                        .children(problems.into_iter().map(|problem| div().text_color(cx.theme().danger).child(problem)))))
-                    .child(v_flex().w_full().gap_2().child(heading("资源")).children(bars.into_iter().filter_map(|(title, name)| {
-                        let (used, total) = stats::resource(result, name);
-                        if used == 0.0 && total == 0.0 {
-                            return None;
-                        }
-                        let share = if total > 0.0 { used / total * 100.0 } else { 100.0 };
-                        let color = if used > total { cx.theme().danger } else { cx.theme().progress_bar };
-                        Some(v_flex().w_full().gap_1().child(row(title, format!("{} / {}", stats::text(used, 1), stats::text(total, 1)), cx))
-                            .child(Progress::new(name).value(share.min(100.0) as f32).color(color)))
-                    })))
-                    .children(stats::sections(result).into_iter().map(|section| {
-                        v_flex().w_full().gap_1().child(heading(section.title)).children(section.rows.into_iter().map(|(title, value)| row(title, value, cx)))
-                    }))
-            }
+        let body = match (&self.fit, &self.fit_result) {
+            (None, _) => muted("打开一个配置，这里是它的全部数值").p(px(6.)),
+            (_, None) => muted("正在计算…").p(px(6.)),
+            (_, Some(Err(problem))) => div().p(px(6.)).text_color(colors::bad()).child(format!("算不了：{problem}")),
+            (_, Some(Ok(result))) => self.numbers(result, cx),
         };
-        div().id("stats").size_full().overflow_y_scrollbar().child(div().p_3().pr_4().child(body))
+        div().id("stats").size_full().overflow_y_scrollbar().child(body)
+    }
+
+    fn numbers(&self, result: &Value, cx: &mut Context<Self>) -> Div {
+        let n = |path: &str| stats::number(result, path);
+        let t = |path: &str, digits: usize| stats::text(n(path), digits);
+        let problems = stats::problems(result);
+        let used = |name: &str| stats::resource(result, name);
+        let bars = [("CPU", "cpu"), ("能量栅格", "power"), ("校准值", "calibration"), ("无人机带宽", "drone_bandwidth"), ("无人机仓 m³", "drone_bay"), ("舰载机仓 m³", "fighter_bay"), ("货柜舱 m³", "cargo")];
+        let resources = section("资源", None)
+            .children(bars.into_iter().map(|(title, name)| (title, used(name))).filter(|(_, (used, total))| *used > 0.0 || *total > 0.0).map(|(title, (used, total))| bar(title, used, total)))
+            .child(facts([("炮台", "hardpoints/turret"), ("发射器", "hardpoints/launcher"), ("舰载机管", "fighter_tubes/total")].into_iter().map(|(title, name)| (title, used(name)))
+                .filter(|(_, (_, total))| *total > 0.0).map(|(title, (used, total))| format!("{title} {used}/{total}"))));
+
+        let weapons: Vec<_> = result.pointer("/offense/weapons").and_then(Value::as_array).cloned().unwrap_or_default();
+        // The same weapon with the same charge takes one line.
+        let mut kinds: Vec<(&Value, usize, f64)> = Vec::new();
+        for weapon in &weapons {
+            let dps = stats::number(weapon, "/dps/total");
+            match kinds.iter_mut().find(|(own, ..)| ["type_id", "charge_type_id", "optimal_m", "range_m", "cycle_time_ms"].iter().all(|key| own[key] == weapon[key])) {
+                Some((_, count, sum)) => { *count += 1; *sum += dps; }
+                None => kinds.push((weapon, 1, dps)),
+            }
+        }
+        let source = |title: &'static str, name: &str| (n(&format!("/offense/total/{name}_dps")) > 0.0)
+            .then(|| cells(title, 62., [t(&format!("/offense/total/{name}_dps"), 1), t(&format!("/offense/total/{name}_volley"), 0)]));
+        let target = result.pointer("/offense/vs_target_profile/dps").and_then(Value::as_f64).filter(|dps| (dps - n("/offense/total/dps/total")).abs() > 0.05);
+        let offense = section("输出", Some(format!("{} DPS", t("/offense/total/dps/total", 1))))
+            .child(cells("", 62., ["每秒", "齐射"]).text_color(colors::muted())).children([source("武器", "weapon"), source("无人机", "drone"), source("舰载机", "fighter")].into_iter().flatten())
+            .child(cells("合计", 62., [t("/offense/total/dps/total", 1), t("/offense/total/volley/total", 0)]).font_weight(FontWeight::SEMIBOLD))
+            .children(target.map(|dps| cells("对目标", 62., [stats::text(dps, 1), t("/offense/vs_target_profile/volley", 0)])))
+            .child(h_flex().w_full().flex_wrap().gap_x(px(10.)).children(DAMAGE.iter().zip(colors::damage()).map(|((kind, name), color)| div().text_color(color).child(format!("{name} {}", t(&format!("/offense/total/dps/{kind}"), 1))))))
+            .children(kinds.into_iter().enumerate().map(|(index, (weapon, count, dps))| {
+                let km = |key: &str| stats::text(weapon[key].as_f64().unwrap_or(0.0) / 1000.0, 1);
+                let range = if weapon["kind"] == "missile" { km("range_m") } else { format!("{}+{}", km("optimal_m"), km("falloff_m")) };
+                let name = weapon["type_id"].as_u64().map(catalog::name).unwrap_or_default();
+                let charge = weapon["charge_type_id"].as_u64().map(|id| format!(" · {}", catalog::name(id))).unwrap_or_default();
+                h_flex().w_full().gap(px(4.)).text_size(px(11.)).child(div().flex_1().min_w_0().child(line(("weapon", index), if count > 1 { format!("×{count} {name}{charge}") } else { format!("{name}{charge}") })))
+                    .child(number_cell(40., stats::text(dps, 1)).text_color(colors::accent2())).child(number_cell(72., format!("{range} km")))
+                    .child(number_cell(36., format!("{} s", stats::text(weapon["cycle_time_ms"].as_f64().unwrap_or(0.0) / 1000.0, 1))))
+            }));
+
+        let tanks = [("passive_shield", "护盾自然回充"), ("shield_repair", "护盾维修"), ("armor_repair", "装甲维修"), ("hull_repair", "结构维修")].into_iter()
+            .filter(|(key, _)| n(&format!("/defense/tank/raw/{key}")) > 0.0).map(|(key, title)| {
+                cells(title, 52., ["raw", "effective", "sustained", "sustained_effective"].map(|column| t(&format!("/defense/tank/{column}/{key}"), 1)))
+            }).collect::<Vec<_>>();
+        let defense = section("防御", Some(format!("{} 有效血量", t("/defense/ehp/total", 0)))).child(layers(result))
+            .when(!tanks.is_empty(), |view| view.child(cells("每秒回血", 52., ["面板", "有效", "持续", "持续有效"]).text_color(colors::muted())).children(tanks));
+
+        let capacitor = section("电容", Some(capacitor(result))).child(facts([format!("{} GJ", t("/capacitor/capacity", 0)), format!("回充 {} 秒", t("/capacitor/recharge_time_s", 1)),
+            format!("峰值 +{}", t("/capacitor/peak_recharge_gj_s", 1)), format!("消耗 −{} GJ/s", t("/capacitor/use_gj_s", 1)), format!("净 {} GJ/s", t("/capacitor/delta_gj_s", 1))]
+            .into_iter().chain((n("/capacitor/injected_gj_s") > 0.0).then(|| format!("注入 +{}", t("/capacitor/injected_gj_s", 1))))));
+        let navigation = section("航行", Some(format!("{} m/s", t("/navigation/max_velocity", 0)))).child(facts([format!("起跳 {} 秒", t("/navigation/align_time_s", 2)),
+            format!("信号 {} m", t("/navigation/signature_radius", 0)), format!("质量 {} t", stats::text(n("/navigation/mass") / 1000.0, 0)), format!("灵活 {}", t("/navigation/agility", 3)), format!("跃迁 {} AU/s", t("/navigation/warp_speed_au_s", 2))]
+            .into_iter().chain((n("/navigation/warp_scramble_status") != 0.0).then(|| format!("抗扰断 {}", t("/navigation/warp_scramble_status", 0))))));
+        let sensor = match result.pointer("/targeting/sensor_type").and_then(Value::as_str) { Some("radar") => "雷达", Some("ladar") => "光达", Some("magnetometric") => "磁力", Some("gravimetric") => "引力", _ => "传感器" };
+        let locks = [("sig_25m", "25m"), ("sig_40m", "40m"), ("sig_125m", "125m"), ("sig_400m", "400m")].map(|(key, size)| format!("{size}：{} 秒", t(&format!("/targeting/lock_time_s/{key}"), 1)));
+        let targeting = section("锁定", Some(format!("{} km", stats::text(n("/targeting/max_range_m") / 1000.0, 1)))).child(facts([format!("{} 个目标", t("/targeting/max_targets", 0)),
+            format!("分辨率 {} mm", t("/targeting/scan_resolution", 0)), format!("{sensor} {}", t("/targeting/sensor_strength", 1))])).child(facts(locks).text_color(colors::muted()));
+        let drones = section("无人机", None).child(facts([format!("放出 {}/{}", t("/drones/active", 0), t("/drones/max_active", 0)), format!("控制 {} km", stats::text(n("/drones/control_range_m") / 1000.0, 1))]));
+        let outgoing: Vec<_> = [("shield_per_s", "护盾", "/秒"), ("armor_per_s", "装甲", "/秒"), ("hull_per_s", "结构", "/秒"), ("capacitor_per_s", "电容", " GJ/s")].into_iter()
+            .map(|(key, name, unit)| (n(&format!("/outgoing/current/{key}")), name, unit)).filter(|(value, ..)| *value > 0.0).map(|(value, name, unit)| format!("{name} {}{unit}", stats::text(value, 1))).collect();
+        let mined = n("/mining/total_m3_s");
+        let price = |name: &str| n(&format!("/price/sections/{name}/isk"));
+        let parts = [("舰船", "ship"), ("装备", "modules"), ("弹药", "charges"), ("无人机", "drones"), ("舰载机", "fighters"), ("植入体", "implants"), ("增效剂", "boosters"), ("货舱", "cargo")].into_iter()
+            .map(|(title, name)| (title, price(name))).filter(|(_, isk)| *isk > 0.0).map(|(title, isk)| format!("{title} {}", stats::isk(isk))).collect::<Vec<_>>();
+        let _ = cx;
+        v_flex().w_full()
+            .when(!problems.is_empty(), |view| view.child(section(format!("问题 ({})", problems.len()), None).id("problems").text_color(colors::bad()).children(problems)))
+            .child(resources).child(offense).child(defense).child(capacitor).child(navigation).child(targeting).child(drones)
+            .when(!outgoing.is_empty(), |view| view.child(section("给别人的维修", None).child(facts(outgoing))))
+            .when(mined > 0.0, |view| view.child(section("采矿", Some(format!("{} m³/秒", stats::text(mined, 2)))).child(facts([format!("每小时 {} m³", stats::text(mined * 3600.0, 0))]))))
+            .when(n("/price/total_isk") > 0.0, |view| view.child(section("价格（吉他市场）", Some(format!("{} ISK", stats::isk(n("/price/total_isk"))))).child(facts(parts))))
     }
 }

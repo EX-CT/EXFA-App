@@ -1,68 +1,115 @@
-//! Left side: fits and fleets, and everything that comes in or goes out.
+//! Left column, fits and fleets, and everything that comes in or goes out.
 use super::*;
 use exfa_format::{Characters, GroupSide, PackageRootKind};
-use gpui_kit::component::{input::Input, menu::DropdownMenu, scroll::ScrollableElement, tab::{Tab, TabBar}};
+use gpui_kit::component::{input::Input, menu::{ContextMenuExt, DropdownMenu}, scroll::ScrollableElement};
+
+pub enum Row {
+    Folder { path: String, open: bool, count: usize },
+    Fit { id: String, name: SharedString, ship: u64 },
+}
 
 impl Main {
-    pub(super) fn library_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().size_full().gap_2().p_2()
-            .child(TabBar::new("library-tabs").segmented().w_full().selected_index(usize::from(self.fleets_shown))
-                .child(Tab::new().flex_1().label(format!("配置 {}", self.store.library.fits.len())))
-                .child(Tab::new().flex_1().label(format!("舰队 {}", self.store.library.groups.len())))
-                .on_click(cx.listener(|this, index: &usize, _, cx| { this.fleets_shown = *index == 1; cx.notify(); })))
-            .map(|view| if self.fleets_shown { view.child(self.fleet_list(cx)) } else {
-                view.child(Input::new(&self.fit_search).small().cleanable(true)).child(self.fit_list(cx))
-            })
-    }
-
-    fn fit_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.fits.is_empty() {
-            return hint(if self.store.library.fits.is_empty() { "这里还是空的" } else { "没有找到" }, cx).p_2().into_any_element();
+    pub(super) fn list_fits(&mut self, cx: &mut Context<Self>) {
+        let text = self.fit_search.read(cx).value().trim().to_lowercase();
+        let has = |own: &str| own.to_lowercase().contains(&text);
+        let mut fits: Vec<_> = self.store.library.fits.values().filter(|fit| {
+            let ship = fit.fit.ship.type_id;
+            text.is_empty() || has(&fit.name) || has(&catalog::name(ship)) || has(catalog::english_name(ship)) || fit.tags.iter().flatten().any(|tag| has(tag))
+        }).collect();
+        // Fits without a folder last, below all the folders.
+        let folder = |fit: &exfa_format::FitDocument| fit.folder.clone().unwrap_or_default();
+        fits.sort_by_cached_key(|fit| (folder(fit).is_empty(), folder(fit), fit.name.clone(), fit.id.clone()));
+        self.fits.clear();
+        for fits in fits.chunk_by(|left, right| folder(left) == folder(right)) {
+            let path = folder(fits[0]);
+            let open = path.is_empty() || !text.is_empty() || !self.folders_closed.contains(&path);
+            if !path.is_empty() {
+                self.fits.push(Row::Folder { path, open, count: fits.len() });
+            }
+            if open {
+                self.fits.extend(fits.iter().map(|fit| Row::Fit { id: fit.id.clone(), name: fit.name.clone().into(), ship: fit.fit.ship.type_id }));
+            }
         }
-        uniform_list("fits", self.fits.len(), cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-            range.filter_map(|index| Some(this.fit_row(index, this.fits.get(index)?, cx))).collect::<Vec<_>>()
-        })).flex_1().w_full().into_any_element()
     }
 
-    fn fit_row(&self, index: usize, row: &FitRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let id = row.id.clone();
-        let chosen = self.open == Open::Fit(id.clone());
-        let theme = cx.theme();
-        let (active, hover, muted) = (theme.list_active, theme.list_hover, theme.muted_foreground);
-        let join = |side: GroupSide, name: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            let id = row.id.clone();
-            Button::new((name, index)).xsmall().label(label).on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.add_ship(&id, side, window, cx);
-            }))
-        };
-        h_flex().id(("fit", index)).role(Role::Button).aria_label(row.name.clone()).w_full().h(px(44.)).px_2().gap_1().rounded(px(4.)).cursor_pointer()
-            .when(chosen, |row| row.bg(active)).hover(|row| row.bg(hover))
-            .child(v_flex().flex_1().min_w_0().child(div().truncate().child(row.name.clone())).child(div().text_xs().text_color(muted).truncate().child(row.ship.clone())))
-            .when(matches!(self.open, Open::Fleet(_)), |view| view.child(join(GroupSide::Friendly, "join-friendly", "+我方", cx)).child(join(GroupSide::Hostile, "join-hostile", "+对面", cx)))
-            .on_click(cx.listener(move |this, _, window, cx| if !matches!(this.open, Open::Fleet(_)) { this.show(Open::Fit(id.clone()), window, cx) }
-                else { this.tell("用右边的按钮把它加进舰队；要打开它，先关掉舰队", false, cx) }))
+    pub(super) fn library_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let empty = if self.store.library.fits.is_empty() { Some("还没有配置。点上面的“新配置”，或者导入一份。") } else if self.fits.is_empty() { Some("没有找到") } else { None };
+        v_flex().size_full()
+            .child(div().w_full().p(px(5.)).child(Input::new(&self.fit_search).xsmall().cleanable(true)))
+            .children(empty.map(|text| muted(text).px(px(6.))))
+            .child(uniform_list("fits", self.fits.len(), cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                range.filter_map(|index| Some(this.fit_row(index, this.fits.get(index)?, cx))).collect::<Vec<_>>()
+            })).flex_1().min_h_0().w_full())
+            .child(self.fleet_list(cx))
+    }
+
+    fn fit_row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+        let line = |label: SharedString| clickable(("fit", index), label).flex().items_center().w_full().h(px(30.)).gap(px(6.)).px(px(5.)).hover(|style| style.bg(colors::hover()));
+        match row {
+            Row::Folder { path, open, count } => {
+                let own = path.clone();
+                line(path.clone().into()).text_color(colors::muted()).child(if *open { "▾" } else { "▸" }).child(div().flex_1().min_w_0().truncate().child(path.clone()))
+                    .child(div().text_size(px(10.)).child(count.to_string()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.folders_closed.remove(&own) {
+                            this.folders_closed.insert(own.clone());
+                        }
+                        this.list_fits(cx);
+                        cx.notify();
+                    })).into_any_element()
+            }
+            Row::Fit { id, name, ship } => {
+                let (own, main) = (id.clone(), cx.entity().downgrade());
+                let join = |key: &'static str, label: &'static str, side: GroupSide, cx: &mut Context<Self>| {
+                    let id = id.clone();
+                    mini((key, index), label).on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.add_ship(&id, side, window, cx);
+                    }))
+                };
+                let menu_id = id.clone();
+                line(name.clone()).when(self.fit.as_ref() == Some(id), |view| view.bg(colors::selected())).child(picture(*ship, 26., cx))
+                    .child(v_flex().flex_1().min_w_0().line_height(px(13.)).child(div().truncate().child(name.clone()))
+                        .child(div().text_size(px(10.)).text_color(colors::muted()).truncate().child(catalog::name(*ship))))
+                    .when(self.fleet.is_some() && self.dock_open && self.dock == Dock::Fleet, |view| view
+                        .child(join("join-friendly", "+我方", GroupSide::Friendly, cx)).child(join("join-hostile", "+对面", GroupSide::Hostile, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_fit(own.clone(), window, cx)))
+                    .context_menu(move |menu, _, _| {
+                        let (compared, copied, removed) = (menu_id.clone(), menu_id.clone(), menu_id.clone());
+                        let menu = choice(menu, &main, "加进对比", false, move |this, _, cx| this.compare_with(compared.clone(), cx));
+                        let menu = choice(menu, &main, "复制一份", false, move |this, window, cx| if let Some(id) = this.store.copy_fit(&copied) {
+                            this.open_fit(id, window, cx);
+                            this.changed(cx);
+                        });
+                        choice(menu, &main, "删除（可以撤销）", false, move |this, _, cx| {
+                            this.store.remove_fit(&removed);
+                            this.tell("已删除，可以撤销", false, cx);
+                            this.changed(cx);
+                        })
+                    }).into_any_element()
+            }
+        }
     }
 
     fn fleet_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut groups: Vec<_> = self.store.library.groups.values().collect();
         groups.sort_by(|left, right| (&left.name, &left.id).cmp(&(&right.name, &right.id)));
-        if groups.is_empty() {
-            return hint("还没有舰队。舰队里可以放我方和对面的船，算谁打谁。", cx).p_2().into_any_element();
-        }
-        let (active, hover) = (cx.theme().list_active, cx.theme().list_hover);
-        v_flex().id("fleets").flex_1().min_h_0().w_full().overflow_y_scrollbar().children(groups.into_iter().enumerate().map(|(index, group)| {
-            let id = group.id.clone();
-            h_flex().id(("fleet", index)).role(Role::Button).aria_label(group.name.clone()).w_full().h(px(32.)).px_2().rounded(px(4.)).cursor_pointer()
-                .when(self.open == Open::Fleet(id.clone()), |row| row.bg(active)).hover(|row| row.bg(hover))
-                .child(div().truncate().child(group.name.clone()))
-                .on_click(cx.listener(move |this, _, window, cx| { this.show(Open::Fleet(id.clone()), window, cx); this.fleets_shown = false; }))
-        })).into_any_element()
+        let empty = groups.is_empty();
+        v_flex().w_full().flex_none().max_h(px(220.)).border_t_1().border_color(colors::line())
+            .child(div().px(px(6.)).py(px(4.)).text_color(colors::accent()).font_weight(FontWeight::SEMIBOLD).child(format!("舰队 ({})", groups.len())))
+            .when(empty, |view| view.child(muted("放进我方和对面的船，算谁打谁。").px(px(6.)).pb(px(5.))))
+            .child(div().id("fleets").min_h_0().w_full().overflow_y_scrollbar().children(groups.into_iter().enumerate().map(|(index, group)| {
+                let id = group.id.clone();
+                clickable(("fleet", index), group.name.clone()).flex().items_center().w_full().h(px(22.)).gap(px(6.)).px(px(6.)).hover(|style| style.bg(colors::hover()))
+                    .when(self.fleet.as_ref() == Some(&id), |row| row.bg(colors::selected()))
+                    .child(div().flex_1().min_w_0().truncate().child(group.name.clone())).child(muted(format!("{} 组船", group.actors.len())))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open_fleet(id.clone(), window, cx)))
+            })))
     }
 
     pub(super) fn import_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let main = cx.entity().downgrade();
-        Button::new("import").small().icon(IconName::Download).label("导入").dropdown_menu(move |menu, _, _| {
+        Button::new("import").xsmall().outline().dropdown_caret(true).label("导入").dropdown_menu(move |menu, _, _| {
             let menu = choice(menu, &main, "粘贴（EFT、DNA、XML 或配置包）", false, |this, window, cx| {
                 let text = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
                 this.import(vec![text], window, cx);
@@ -85,26 +132,27 @@ impl Main {
 
     /// Packages, fit documents and the text formats of the game and other tools.
     pub fn import(&mut self, texts: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let (mut last, mut messages, mut bad) = (None, Vec::new(), false);
+        let (mut last, mut messages, mut bad) = (Vec::new(), Vec::new(), false);
         for text in texts {
             let result = if text.contains("exfa/package@") { self.install(&text) } else {
                 self.read_fits(&text).map(|fits| {
                     let names = fits.iter().map(|fit| fit.name.clone()).collect::<Vec<_>>().join("、");
-                    let mut open = Open::Nothing;
+                    let mut id = String::new();
                     for fit in fits {
-                        open = Open::Fit(fit.id.clone());
+                        id = fit.id.clone();
                         self.store.put_fit(fit);
                     }
-                    (open, format!("导入了 {names}"))
+                    ((PackageRootKind::Fit, id), format!("导入了 {names}"))
                 })
             };
             match result {
-                Ok((open, message)) => { last = Some(open); messages.push(message); }
+                Ok((open, message)) => { last.push(open); messages.push(message); }
                 Err(message) => { bad = true; messages.push(format!("没有导入：{message}")); }
             }
         }
-        if let Some(open) = last {
-            self.show(open, window, cx);
+        if let Some((kind, id)) = last.pop() {
+            if kind == PackageRootKind::Group { self.open_fleet(id, window, cx) } else { self.open_fit(id, window, cx) }
+            self.side = Side::Fits;
             self.changed(cx);
         }
         self.tell(messages.join("；"), bad, cx);
@@ -120,11 +168,10 @@ impl Main {
         Ok(vec![fit])
     }
 
-    fn install(&mut self, text: &str) -> Result<(Open, String), String> {
+    fn install(&mut self, text: &str) -> Result<((PackageRootKind, String), String), String> {
         let package = exfa_format::parse_package(text).map_err(|error| error.message)?;
         let result = self.store.install(&package).map_err(|error| error.message)?;
-        let id = result.root.id.clone();
-        let open = if result.root.kind == PackageRootKind::Group { Open::Fleet(id) } else { Open::Fit(id) };
+        let open = (result.root.kind.clone(), result.root.id.clone());
         let message = match (result.added.len(), result.updated.len(), result.kept.len()) {
             (0, 0, 0) => "已经有了，没有变化".to_owned(),
             (added, updated, 0) => format!("新增 {added} 项，更新 {updated} 项"),
@@ -140,7 +187,7 @@ impl Main {
         let is_fit = kind == PackageRootKind::Fit;
         let (copied, deleted) = (id.to_owned(), id.to_owned());
         h_flex().gap_1().flex_none()
-            .child(Button::new("share").small().icon(IconName::Share2).label("分享").dropdown_menu(move |menu, _, _| {
+            .child(Button::new(if is_fit { "share" } else { "share-fleet" }).xsmall().outline().dropdown_caret(true).label("分享").dropdown_menu(move |menu, _, _| {
                 let menu = if is_fit {
                     let id = own.clone();
                     choice(menu, &main, "复制成 EFT 文字（游戏里能用）", false, move |this, _, cx| match model::eft_text(&this.store.library, &id) {
@@ -153,12 +200,12 @@ impl Main {
                 let menu = choice(menu, &main, "存成配置包文件…", false, move |this, window, cx| this.share(kind.clone(), &id, Characters::None, window, cx));
                 choice(menu, &main, "存成配置包文件，带上我的技能等级…", false, move |this, window, cx| this.share(kind_too.clone(), &with_skills, Characters::Skills, window, cx))
             }))
-            .when(is_fit, |view| view.child(Button::new("copy").small().icon(IconName::Copy).tooltip("复制一份").accessibility_label("复制一份")
+            .when(is_fit, |view| view.child(mini("copy", "复制")
                 .on_click(cx.listener(move |this, _, window, cx| if let Some(id) = this.store.copy_fit(&copied) {
-                    this.show(Open::Fit(id), window, cx);
+                    this.open_fit(id, window, cx);
                     this.changed(cx);
                 }))))
-            .child(Button::new("delete").small().icon(IconName::Trash).tooltip("删除（可以撤销）").accessibility_label("删除").on_click(cx.listener(move |this, _, _, cx| {
+            .child(mini(if is_fit { "delete" } else { "delete-fleet" }, "删除").on_click(cx.listener(move |this, _, _, cx| {
                 if is_fit { this.store.remove_fit(&deleted) } else { this.store.remove_group(&deleted) }
                 this.tell("已删除，可以撤销", false, cx);
                 this.changed(cx);
@@ -166,12 +213,13 @@ impl Main {
     }
 
     fn share(&mut self, kind: PackageRootKind, id: &str, characters: Characters, window: &mut Window, cx: &mut Context<Self>) {
-        self.take_name(cx);
-        let package = match exfa_format::share_package(&self.store.library, kind, id, characters) {
+        self.take_names(cx);
+        let package = match exfa_format::share_package(&self.store.library, kind.clone(), id, characters) {
             Ok(package) => package,
             Err(error) => return self.tell(error.message, true, cx),
         };
-        let name: String = self.open_name().unwrap_or_default().chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+        let name = if kind == PackageRootKind::Group { self.group_name() } else { self.fit_name() };
+        let name: String = name.unwrap_or_default().chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
         let answer = cx.prompt_for_new_path(&dirs::download_dir().unwrap_or_default(), Some(&format!("{name}.exfa.json")));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = answer.await else { return };

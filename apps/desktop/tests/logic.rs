@@ -1,4 +1,4 @@
-use exfa_desktop::{catalog, catalog::Kind, fleet, model, stats, store::Store};
+use exfa_desktop::{catalog::{self, Kind, MarketRow}, compare::{self, Graph, Question}, fleet, model::{self, How, List, Picked}, show::{self, Block}, stats, store::Store};
 use exfa_format::{Characters, GroupRelationKind, GroupSide, ModState, PackageRootKind, Presence, Slot};
 use std::{fs, path::PathBuf};
 
@@ -57,8 +57,8 @@ fn items_know_their_place() {
     assert!(catalog::states(AUTOCANNON).contains(&ModState::Overheated));
     assert!(catalog::charges(AUTOCANNON).contains(&EMP_S));
     assert!(catalog::charges(DAMAGE_CONTROL).is_empty());
-    assert_eq!(catalog::search("Rifter", catalog::SHIPS, 5)[0], RIFTER);
-    assert_eq!(catalog::search(&catalog::name(RIFTER), catalog::SHIPS, 5)[0], RIFTER);
+    assert_eq!(catalog::search("Rifter", &[Kind::Ship], 5)[0], RIFTER);
+    assert_eq!(catalog::search(&catalog::name(RIFTER), &[Kind::Ship], 5)[0], RIFTER);
     assert_eq!(catalog::name(1 << 40), format!("未知物品 {}", 1u64 << 40));
 }
 
@@ -73,12 +73,13 @@ fn a_fit_has_numbers() {
     let result = stats::run(&stats::request(&store.library, &id).unwrap()).unwrap();
     assert!(stats::number(&result, "/offense/total/dps/total") > 50.0);
     assert!(stats::problems(&result).is_empty(), "{:?}", stats::problems(&result));
-    let sections = stats::sections(&result);
-    assert!(sections.iter().flat_map(|section| &section.rows).all(|(_, value)| !value.is_empty()));
     // the fourth and fifth gun do not fit on a Rifter
     store.edit_fit(&id, |document| for _ in 0..2 { model::add_item(&mut document.fit, AUTOCANNON); });
     let result = stats::run(&stats::request(&store.library, &id).unwrap()).unwrap();
-    assert!(stats::problems(&result).iter().any(|problem| problem.starts_with("槽位不够")));
+    // in the user's words, without the engine's English
+    let problems = stats::problems(&result);
+    assert!(problems.iter().any(|problem| problem.starts_with("槽位不够：高槽 用了 ")), "{problems:?}");
+    assert!(problems.iter().all(|problem| !problem.contains(" used ")), "{problems:?}");
 }
 
 #[test]
@@ -225,4 +226,70 @@ fn a_fleet_fights_an_opponent() {
     assert_eq!((other_store.library.groups.len(), other_store.library.fits.len()), (1, 1));
     assert!(other_store.undo());
     assert_eq!((other_store.library.groups.len(), other_store.library.fits.len()), (0, 0));
+}
+
+#[test]
+fn the_market_opens_down_to_an_item() {
+    let closed = catalog::market_rows(&Default::default(), &[]);
+    assert!(closed.len() > 3 && closed.iter().all(|row| matches!(row, MarketRow::Group { depth: 0, .. })));
+    let open = catalog::market_path(AUTOCANNON).into_iter().collect();
+    let has = |kinds: &[Kind]| catalog::market_rows(&open, kinds).iter().any(|row| matches!(row, MarketRow::Item { id, .. } if *id == AUTOCANNON));
+    assert!(has(&[]) && has(&[Kind::Module]) && !has(&[Kind::Ship]));
+    let versions = catalog::variations(AUTOCANNON);
+    assert!(versions.contains(&AUTOCANNON) && versions.len() > 3);
+}
+
+#[test]
+fn an_item_goes_where_it_belongs() {
+    let mut fit = model::new_fit(RIFTER, "").fit;
+    let gun = |index| Some(Picked { list: List::Module, index });
+    for _ in 0..2 {
+        model::place(&mut fit, None, AUTOCANNON, How::Smart).unwrap();
+    }
+    assert_eq!(fit.modules.len(), 2);
+    // a charge goes into the chosen gun
+    model::place(&mut fit, gun(1), EMP_S, How::Smart).unwrap();
+    assert_eq!(fit.modules[1].charge_type_id, Presence::Value(EMP_S));
+    // another version of the same thing replaces the chosen one, a different slot does not
+    let other = catalog::variations(AUTOCANNON).into_iter().find(|id| *id != AUTOCANNON).unwrap();
+    model::place(&mut fit, gun(0), other, How::Replace).unwrap();
+    assert_eq!((fit.modules.len(), fit.modules[0].type_id), (2, other));
+    model::place(&mut fit, gun(0), DAMAGE_CONTROL, How::Smart).unwrap();
+    assert_eq!(fit.modules.len(), 3);
+    model::place(&mut fit, gun(0), other, How::Add).unwrap();
+    assert_eq!(fit.modules.len(), 4);
+}
+
+#[test]
+fn versions_and_graphs_have_numbers() {
+    let folder = Folder::new("compare");
+    let mut store = folder.open();
+    let document = model::import_text("[Rifter, x]\n200mm AutoCannon II, EMP S\n").unwrap().remove(0);
+    let id = document.id.clone();
+    store.put_fit(document);
+    let library = &store.library;
+    let picked = Some(Picked { list: List::Module, index: 0 });
+    for question in [Question::Variations, Question::Charges, Question::Offline, Question::Characters] {
+        let scenarios = compare::scenarios(library, &library.fits[&id], picked, None, How::Smart, question);
+        assert!(!scenarios.is_empty());
+        for request in compare::requests(library, &scenarios) {
+            stats::run(&request.unwrap()).unwrap();
+        }
+    }
+    for graph in Graph::ALL {
+        let lines = graph.lines(&[stats::request(library, &id)]);
+        let line = lines[0].as_ref().unwrap();
+        assert!(line.len() > 10 && line.iter().all(|(x, y)| x.is_finite() && y.is_finite()), "{}", graph.title());
+    }
+}
+
+#[test]
+fn a_page_says_what_it_cannot_show() {
+    let library = Folder::new("page").open().library;
+    let page = show::read(r#"{"format":"exfa/show@1","title":"t","fits":{"a":{"eft":"[Rifter, x]"},"b":{"eft":"???"}},
+        "blocks":[{"type":"fit","fit":"a"},{"type":"fit","fit":"nobody"},{"type":"compare","fits":["a"],"metrics":["nothing"]}]}"#, &library).unwrap();
+    assert!(page.blocks.iter().any(|block| matches!(block, Block::Fit { .. })));
+    let problems = page.problems(&page.calculate());
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    assert!(show::read("{}", &library).is_err() && show::read(r#"{"format":"exfa/show@9"}"#, &library).is_err());
 }

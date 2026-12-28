@@ -1,15 +1,15 @@
 //! A fleet and its opponent: who is there, who does what to whom, and how it ends.
-use super::{results::row, *};
+use super::*;
 use crate::fleet;
 use exfa_format::{Group, GroupActor, GroupRelation, GroupRelationKind, GroupSide, PackageRootKind, Presence};
 use gpui_kit::component::{input::Input, menu::DropdownMenu, scroll::ScrollableElement};
 
 const KINDS: [(GroupRelationKind, &str); 3] = [(GroupRelationKind::Attack, "攻击"), (GroupRelationKind::Project, "投射到"), (GroupRelationKind::Command, "指挥加成给")];
 
-fn label(actor: &GroupActor) -> String {
+pub(super) fn label(actor: &GroupActor) -> String {
     actor.label.clone().unwrap_or_default()
 }
-fn label_of(group: &Group, id: &str) -> String {
+pub(super) fn label_of(group: &Group, id: &str) -> String {
     group.actors.iter().find(|actor| actor.id == id).map_or("？".to_owned(), label)
 }
 
@@ -18,8 +18,8 @@ impl Main {
         let group = exfa_format::new_group(Some("新舰队"), None);
         let id = group.id.clone();
         self.store.put_group(group);
-        self.fleets_shown = false;
-        self.show(Open::Fleet(id), window, cx);
+        self.side = Side::Fits;
+        self.open_fleet(id, window, cx);
         self.changed(cx);
     }
 
@@ -29,7 +29,7 @@ impl Main {
     }
 
     pub(super) fn add_ship(&mut self, fit: &str, side: GroupSide, window: &mut Window, cx: &mut Context<Self>) {
-        let Open::Fleet(id) = self.open.clone() else { return };
+        let Some(id) = self.fleet.clone() else { return };
         let Some(mut group) = self.store.library.groups.get(&id).cloned() else { return };
         fleet::add_actor(&mut group, &self.store.library, fit, side);
         self.store.put_group(group);
@@ -39,7 +39,7 @@ impl Main {
 
     /// One distance field per relation of the open fleet.
     pub(super) fn list_distances(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Open::Fleet(id) = &self.open else { return };
+        let Some(id) = &self.fleet else { return };
         let (group_id, relations) = (id.clone(), self.store.library.groups.get(id).map(|group| group.relations.clone()).unwrap_or_default());
         self.distances.retain(|id, _| relations.iter().any(|relation| relation.id == *id));
         for relation in relations.into_iter().filter(|relation| relation.kind != GroupRelationKind::Command) {
@@ -73,42 +73,48 @@ impl Main {
         }
     }
 
-    pub(super) fn fleet_view(&self, id: &str, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(group) = self.store.library.groups.get(id) else { return div().into_any_element() };
-        v_flex().size_full().p_3().gap_3()
-            .child(h_flex().w_full().gap_2().child(div().flex_1().child(Input::new(&self.name)))
-                .child(self.share_buttons(PackageRootKind::Group, id, cx))
-                .child(Button::new("close-fleet").small().icon(IconName::X).label("关掉").on_click(cx.listener(|this, _, window, cx| this.show(Open::Nothing, window, cx)))))
-            .child(hint("在左边的配置上点“+我方”或“+对面”，把船放进来。", cx))
-            .child(div().id("fleet-body").w_full().flex_1().min_h_0().overflow_y_scrollbar().child(v_flex().w_full().gap_4().pr_3()
-                .child(h_flex().w_full().items_start().gap_3()
-                    .child(self.side_view(group, GroupSide::Friendly, "我方", cx))
-                    .child(self.side_view(group, GroupSide::Hostile, "对面", cx)))
-                .child(self.relations_view(group, cx))))
+    pub(super) fn fleet_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(group) = self.fleet.as_ref().and_then(|id| self.store.library.groups.get(id)) else {
+            return h_flex().p(px(6.)).gap(px(6.)).child(muted("左边“配置”里点一支舰队，或者")).child(mini("new-fleet-here", "新建一支").on_click(cx.listener(|this, _, window, cx| this.new_fleet(window, cx)))).into_any_element();
+        };
+        h_flex().size_full().items_start()
+            .child(v_flex().flex_1().min_w_0().h_full()
+                .child(h_flex().w_full().flex_none().gap(px(6.)).px(px(6.)).py(px(4.)).child(div().w(px(200.)).child(Input::new(&self.fleet_name).xsmall()))
+                    .child(div().flex_1().min_w_0().truncate().text_color(colors::dim()).child("左边每个配置后面有“+我方”“+对面”")).child(self.share_buttons(PackageRootKind::Group, &group.id, cx)))
+                .child(div().id("fleet-body").w_full().flex_1().min_h_0().overflow_y_scrollbar().child(v_flex().w_full().gap(px(6.)).px(px(6.)).pb(px(6.))
+                    .child(h_flex().w_full().items_start().gap(px(6.))
+                        .child(self.side_view(group, GroupSide::Friendly, "我方", cx))
+                        .child(self.side_view(group, GroupSide::Hostile, "对面", cx)))
+                    .child(self.relations_view(group, cx)))))
+            .child(div().w(px(280.)).h_full().flex_none().border_l_1().border_color(colors::line()).child(self.fleet_results(group)))
             .into_any_element()
     }
 
     fn side_view(&self, group: &Group, side: GroupSide, title: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
         let ships = self.fleet_result.as_ref().and_then(|result| result.as_ref().ok()).map(|result| result.ships.as_slice()).unwrap_or_default();
-        let muted = cx.theme().muted_foreground;
         let rows: Vec<_> = group.actors.iter().enumerate().filter(|(_, actor)| fleet::side(actor) == side).map(|(index, actor)| {
-            let stats = ships.iter().find(|(id, _)| *id == actor.id).map(|(_, stats)| stats);
-            let numbers = stats.filter(|stats| !stats.is_null()).map_or("—".to_owned(), |stats| format!("伤害 {}/秒 · 血量 {} · {} 米/秒",
-                stats::text(stats::number(stats, "/offense/total/dps/total"), 0), stats::text(stats::number(stats, "/defense/ehp/total"), 0),
-                stats::text(stats::number(stats, "/navigation/max_velocity"), 0)));
+            let stats = ships.iter().find(|(id, _)| *id == actor.id).map(|(_, stats)| stats).filter(|stats| !stats.is_null());
+            let number = |path: &str| stats.map_or("—".to_owned(), |stats| stats::text(stats::number(stats, path), 0));
+            let ship = self.store.library.fits.get(&actor.fit_id).map_or(0, |fit| fit.fit.ship.type_id);
             let (group_id, removed, actor_id) = (group.id.clone(), group.id.clone(), actor.id.clone());
-            h_flex().id(("ship", index)).w_full().py_1().gap_1()
-                .child(v_flex().flex_1().min_w_0().child(div().truncate().child(label(actor))).child(div().text_xs().text_color(muted).truncate().child(numbers)))
+            let open = actor.fit_id.clone();
+            h_flex().id(("ship", index)).w_full().gap(px(5.)).py(px(2.)).child(picture(ship, 28., cx))
+                .child(v_flex().flex_1().min_w_0().line_height(px(14.))
+                    .child(clickable(("ship-open", index), label(actor)).truncate().hover(|style| style.text_color(colors::accent2())).child(label(actor))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_fit(open.clone(), window, cx))))
+                    .child(h_flex().flex_wrap().gap_x(px(8.)).text_size(px(10.)).text_color(colors::muted()).children([
+                        format!("伤害 {}", number("/offense/total/dps/total")), format!("血量 {}", number("/defense/ehp/total")),
+                        format!("{} m/s", number("/navigation/max_velocity")), format!("信号 {} m", number("/navigation/signature_radius"))])))
                 .child(self.stepper(("ship-count", index), actor.count.unwrap_or(1.0) as u64, cx, move |this, up, cx| this.edit_fleet(&group_id, cx, |group| {
                     let count = group.actors[index].count.unwrap_or(1.0);
                     group.actors[index].count = Some(if up { count + 1.0 } else { (count - 1.0).max(1.0) });
                 })))
-                .child(Button::new(("ship-remove", index)).xsmall().ghost().icon(IconName::X).accessibility_label("移出舰队")
-                    .on_click(cx.listener(move |this, _, _, cx| this.edit_fleet(&removed, cx, |group| fleet::remove_actor(group, &actor_id)))))
+                .child(mini(("ship-remove", index), "✕").on_click(cx.listener(move |this, _, _, cx| this.edit_fleet(&removed, cx, |group| fleet::remove_actor(group, &actor_id)))))
         }).collect();
         let empty = rows.is_empty();
-        v_flex().flex_1().min_w_0().p_2().gap_1().rounded(px(6.)).border_1().border_color(cx.theme().border)
-            .child(heading(title)).when(empty, |view| view.child(hint("还没有船", cx))).children(rows)
+        let color = side_color(side);
+        v_flex().flex_1().min_w_0().px(px(6.)).py(px(4.)).rounded(px(3.)).bg(colors::panel2()).border_t_2().border_color(color)
+            .child(div().text_color(color).font_weight(FontWeight::SEMIBOLD).child(title)).when(empty, |view| view.child(muted("还没有船"))).children(rows)
     }
 
     fn relations_view(&self, group: &Group, cx: &mut Context<Self>) -> impl IntoElement {
@@ -117,7 +123,7 @@ impl Main {
         let actors: Vec<(String, String)> = group.actors.iter().map(|actor| (actor.id.clone(), label(actor))).collect();
         let adding = {
             let id = id.clone();
-            Button::new("add-relation").small().icon(IconName::Plus).label("加一条").disabled(actors.len() < 2).dropdown_menu(move |menu, _, _| {
+            Button::new("add-relation").xsmall().outline().dropdown_caret(true).label("加一条").disabled(actors.len() < 2).dropdown_menu(move |menu, _, _| {
                 // The first ship and a matching target; both can be changed in the line itself.
                 KINDS.iter().fold(menu, |menu, (kind, name)| {
                     let (id, kind) = (id.clone(), kind.clone());
@@ -134,11 +140,11 @@ impl Main {
             })
         };
         let two_sides = [GroupSide::Friendly, GroupSide::Hostile].iter().all(|side| group.actors.iter().any(|actor| fleet::side(actor) == *side));
-        v_flex().w_full().gap_2()
-            .child(h_flex().gap_2().child(heading("谁对谁做什么")).child(adding)
-                .child(Button::new("attack-each-other").small().label("互相攻击").tooltip("双方都打对面的第一艘").disabled(!two_sides)
+        v_flex().w_full().gap(px(3.))
+            .child(h_flex().gap(px(6.)).child(div().text_color(colors::accent()).font_weight(FontWeight::SEMIBOLD).child("谁对谁做什么")).child(adding)
+                .child(Button::new("attack-each-other").xsmall().outline().label("互相攻击").tooltip("双方都打对面的第一艘").disabled(!two_sides)
                     .on_click(cx.listener(move |this, _, window, cx| { this.edit_fleet(&id, cx, fleet::attack_each_other); this.list_distances(window, cx); }))))
-            .when(group.relations.is_empty(), |view| view.child(hint("还没有。加上攻击、投射（网子、维修、电子战……）或指挥加成，右边就有结果。", cx)))
+            .when(group.relations.is_empty(), |view| view.child(muted("还没有。加上攻击、投射（网子、维修、电子战……）或指挥加成，右边就有结果。")))
             .children(group.relations.iter().enumerate().map(|(index, relation)| self.relation_row(group, index, relation, &actors, cx).into_any_element()))
     }
 
@@ -171,12 +177,7 @@ impl Main {
         };
         // Which modules, drones and fighters a projection uses; none chosen means all that can be projected.
         let items = (relation.kind == GroupRelationKind::Project).then(|| {
-            let own: Vec<(String, u64)> = group.actors.iter().find(|actor| actor.id == relation.source).and_then(|actor| self.store.library.fits.get(&actor.fit_id)).map(|document| {
-                let fit = &document.fit;
-                fit.modules.iter().filter(|module| catalog::states(module.type_id).len() > 2).filter_map(|module| Some((module.id.clone()?, module.type_id)))
-                    .chain(fit.drones.iter().filter_map(|drones| Some((drones.id.clone()?, drones.type_id))))
-                    .chain(fit.fighters.iter().filter_map(|fighter| Some((fighter.id.clone()?, fighter.type_id)))).collect()
-            }).unwrap_or_default();
+            let own = group.actors.iter().find(|actor| actor.id == relation.source).and_then(|actor| self.store.library.fits.get(&actor.fit_id)).map(fleet::items).unwrap_or_default();
             let chosen = relation.source_item_ids.clone();
             let label = if chosen.is_empty() { "全部装备".to_owned() } else { format!("{} 件装备", chosen.len()) };
             let (id, main) = (id.clone(), main.clone());
@@ -191,47 +192,55 @@ impl Main {
         });
         let kind = KINDS.iter().find(|(kind, _)| *kind == relation.kind).map_or("", |(_, name)| name);
         let (switched, removed) = (id.clone(), id);
-        h_flex().id(("relation", index)).w_full().flex_wrap().gap_2().p_2().rounded(px(6.)).border_1().border_color(cx.theme().border).when(!on, |row| row.opacity(0.5))
+        h_flex().id(("relation", index)).w_full().flex_wrap().gap(px(5.)).px(px(5.)).py(px(2.)).rounded(px(3.)).bg(colors::panel2()).when(!on, |row| row.opacity(0.5))
             .child(source).child(kind).child(targets).children(items)
-            .children(self.distances.get(&relation.id).map(|input| h_flex().gap_1().child(div().w(px(72.)).child(Input::new(input).xsmall())).child("公里")))
+            .children(self.distances.get(&relation.id).map(|input| h_flex().gap(px(3.)).child(div().w(px(56.)).child(Input::new(input).xsmall())).child("km")))
             .child(div().flex_1())
-            .child(Button::new(("switch", index)).xsmall().ghost().label(if on { "停用" } else { "启用" })
+            .child(mini(("switch", index), if on { "停用" } else { "启用" })
                 .on_click(cx.listener(move |this, _, _, cx| this.edit_fleet(&switched, cx, |group| group.relations[index].enabled = Some(!on)))))
-            .child(Button::new(("relation-remove", index)).xsmall().ghost().icon(IconName::X).accessibility_label("删掉这条")
+            .child(mini(("relation-remove", index), "✕")
                 .on_click(cx.listener(move |this, _, _, cx| this.edit_fleet(&removed, cx, |group| { group.relations.remove(index); }))))
     }
 
-    pub(super) fn fleet_results(&self, id: &str, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(group) = self.store.library.groups.get(id) else { return div().into_any_element() };
+    fn fleet_results(&self, group: &Group) -> AnyElement {
         let body = match &self.fleet_result {
-            None => hint("正在计算…", cx),
-            Some(Err(problem)) => div().text_color(cx.theme().danger).child(format!("算不了：{problem}")),
-            Some(Ok(result)) if result.summary.sides.is_empty() => hint("放进船以后，这里是双方的合计和交火结果。", cx),
-            Some(Ok(result)) => v_flex().w_full().gap_4()
-                .when(!result.notes.is_empty(), |view| view.child(v_flex().gap_1().p_2().rounded(px(4.)).border_1().border_color(cx.theme().warning).children(result.notes.iter().cloned())))
-                .children(result.summary.sides.iter().map(|side| v_flex().w_full().gap_1()
-                    .child(heading(if side.side == GroupSide::Friendly { "我方合计" } else { "对面合计" }))
-                    .child(row("船", side.ships.to_string(), cx))
-                    .child(row("每秒伤害（面板）", stats::text(side.dps, 0), cx))
-                    .child(row("一轮齐射（面板）", stats::text(side.volley, 0), cx))
-                    .child(row("有效血量", stats::text(side.ehp, 0), cx))
-                    .children(side.min_speed.map(|speed| row("最慢的船", format!("{} 米/秒", stats::text(speed, 0)), cx)))
-                    .children((!side.complete).then(|| div().text_color(cx.theme().danger).child("有船算不了，合计里没有它")))))
-                .children(result.summary.engagements.iter().map(|fight| {
-                    let end = match (fight.holds, fight.time_to_kill_s) {
-                        (Some(true), _) => "打不动".to_owned(),
-                        (_, Some(seconds)) => format!("约 {} 秒被击毁", stats::text(seconds, 0)),
-                        _ => "—".to_owned(),
-                    };
-                    v_flex().w_full().gap_1().child(heading(format!("打 {}", label_of(group, &fight.target))))
+            None => muted("正在计算…").p(px(6.)),
+            Some(Err(problem)) => div().p(px(6.)).text_color(colors::bad()).child(format!("算不了：{problem}")),
+            Some(Ok(result)) if result.summary.sides.is_empty() => muted("放进船以后，这里是双方的合计和交火结果。").p(px(6.)),
+            Some(Ok(result)) => {
+                let row = |title: String, value: String| h_flex().w_full().justify_between().gap(px(6.)).child(div().min_w_0().truncate().text_color(colors::muted()).child(title)).child(div().flex_none().child(value));
+                v_flex().w_full()
+                    .when(!result.notes.is_empty(), |view| view.child(section("注意", None).text_color(colors::warn()).children(result.notes.iter().cloned())))
+                    .children(result.summary.engagements.iter().map(|fight| section(format!("打 {}", label_of(group, &fight.target)), Some(outcome(fight)))
                         .children(fight.attackers.iter().map(|attacker| row(format!("{} ×{}", label_of(group, &attacker.source), attacker.amount),
-                            attacker.dps.map_or("—".to_owned(), |dps| format!("{}/秒", stats::text(dps * attacker.amount, 1))), cx)))
-                        .child(row("实际每秒伤害", stats::text(fight.dps, 1), cx))
-                        .children(fight.repair.map(|repair| row("它每秒回血", stats::text(repair, 1), cx)))
-                        .child(row("结果（估算）", end, cx))
-                })),
+                            attacker.dps.map_or("—".to_owned(), |dps| format!("{}/秒", stats::text(dps * attacker.amount, 1))))))
+                        .child(row("实际每秒伤害".to_owned(), stats::text(fight.dps, 1)))
+                        .children(fight.repair.map(|repair| row("它每秒回血".to_owned(), stats::text(repair, 1))))))
+                    .children(result.summary.sides.iter().map(|side| section(format!("{}合计", side_name(side.side)), Some(format!("{} 艘", side.ships)))
+                        .child(row("每秒伤害（面板）".to_owned(), stats::text(side.dps, 0)))
+                        .child(row("一轮齐射（面板）".to_owned(), stats::text(side.volley, 0)))
+                        .child(row("有效血量".to_owned(), stats::text(side.ehp, 0)))
+                        .children(side.min_speed.map(|speed| row("最慢的船".to_owned(), format!("{} m/s", stats::text(speed, 0)))))
+                        .children((!side.complete).then(|| div().text_color(colors::bad()).child("有船算不了，合计里没有它")))))
+            }
         };
-        div().id("fleet-results").size_full().overflow_y_scrollbar().child(div().p_3().pr_4().child(body)).into_any_element()
+        div().id("fleet-results").size_full().overflow_y_scrollbar().child(body).into_any_element()
+    }
+}
+
+pub(super) fn side_name(side: GroupSide) -> &'static str {
+    if side == GroupSide::Friendly { "我方" } else { "对面" }
+}
+pub(super) fn side_color(side: GroupSide) -> Hsla {
+    if side == GroupSide::Friendly { colors::info() } else { colors::bad() }
+}
+
+/// How a fight ends for the ship being shot at; an estimate.
+pub(super) fn outcome(fight: &exfa_format::GroupEngagement) -> String {
+    match (fight.holds, fight.time_to_kill_s) {
+        (Some(true), _) => "打不动".to_owned(),
+        (_, Some(seconds)) => format!("约 {} 被击毁", stats::duration(seconds)),
+        _ => "—".to_owned(),
     }
 }
 

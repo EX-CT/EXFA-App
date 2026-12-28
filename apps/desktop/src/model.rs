@@ -1,7 +1,7 @@
 //! Changes to fits. Every function takes a document and leaves the library folder and the screen to others.
 use crate::catalog::{self, Kind};
 use exfa_format::{
-    Character, DamagePattern, Fit, FitCargo, FitDocument, FitDrone, FitFighter, FitModule, FitRefs, InstallOptions, Library, Presence, Slot,
+    Character, DamagePattern, Fit, FitCargo, FitDocument, FitDrone, FitFighter, FitModule, FitRefs, InstallOptions, Library, ModState, Presence, Slot,
     TargetProfile,
 };
 use serde_json::{json, Value};
@@ -100,14 +100,6 @@ pub fn add_item(fit: &mut Fit, item: u64) -> bool {
     true
 }
 
-/// Loads a charge into every module of the same type, the way players think of a weapon group.
-pub fn load_charge(fit: &mut Fit, module: usize, charge: Option<u64>) {
-    let Some(kind) = fit.modules.get(module).map(|module| module.type_id) else { return };
-    for module in fit.modules.iter_mut().filter(|module| module.type_id == kind) {
-        module.charge_type_id = charge.map_or(Presence::Null, Presence::Value);
-    }
-}
-
 /// EFT, DNA, ESI, XML and the other text formats, read by the engine's own importer.
 pub fn import_text(text: &str) -> Result<Vec<FitDocument>, String> {
     let read = exfa_formats::format_import(&json!({ "text": text, "format": "auto" }));
@@ -132,7 +124,7 @@ fn from_request(request: &Value) -> Option<FitDocument> {
             "type_id": item["type_id"], "slot": item["slot"], "state": item["state"], "charge_type_id": item["charge_type_id"], "mutation": item["mutation"],
         })).ok()?;
         module.id = Some(new_id());
-        module.slot = module.slot.or_else(|| catalog::slot(module.type_id));
+        module.slot = module.slot.clone().or_else(|| catalog::slot(module.type_id));
         module.state = module.state.or_else(|| Some(catalog::default_state(module.type_id)));
         fit.modules.push(module);
     }
@@ -168,4 +160,125 @@ pub fn eft_text(library: &Library, id: &str) -> Result<String, String> {
     let request = exfa_format::resolve(library, id).map_err(|error| error.message)?;
     let text = exfa_formats::format_export(&json!({ "fit": request, "name": library.fits[id].name, "format": "eft" }), None);
     text["text"].as_str().map(str::to_owned).ok_or_else(|| text["error"]["message"].as_str().unwrap_or("无法导出").to_owned())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum List {
+    Module,
+    Drone,
+    Fighter,
+}
+
+/// The row of a fit the user has chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Picked {
+    pub list: List,
+    pub index: usize,
+}
+
+pub fn item_at(fit: &Fit, picked: Picked) -> Option<u64> {
+    match picked.list {
+        List::Module => fit.modules.get(picked.index).map(|module| module.type_id),
+        List::Drone => fit.drones.get(picked.index).map(|drones| drones.type_id),
+        List::Fighter => fit.fighters.get(picked.index).map(|fighter| fighter.type_id),
+    }
+}
+
+/// What picking an item from the market does while a row of the fit is chosen; the same three ways as in the web app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum How {
+    /// Replaces the chosen row when the item goes in the same place, adds it otherwise.
+    #[default]
+    Smart,
+    Replace,
+    Add,
+}
+
+pub fn slot_of(module: &FitModule) -> Option<Slot> {
+    module.slot.clone().or_else(|| catalog::slot(module.type_id))
+}
+
+/// The modules that change together with this one: its weapon group, or itself.
+pub fn together(fit: &Fit, index: usize) -> Vec<usize> {
+    match fit.modules.get(index).and_then(|module| module.group.as_ref()) {
+        Some(group) => (0..fit.modules.len()).filter(|&other| fit.modules[other].group.as_ref() == Some(group)).collect(),
+        None => vec![index],
+    }
+}
+
+/// Puts a market item into the fit and says what happened, or why it cannot be done.
+pub fn place(fit: &mut Fit, picked: Option<Picked>, item: u64, how: How) -> Result<String, String> {
+    let name = catalog::name(item);
+    let row = |list: List| picked.filter(|picked| picked.list == list).map(|picked| picked.index);
+    match catalog::kind(item) {
+        Kind::Module => {
+            let chosen = row(List::Module).filter(|index| *index < fit.modules.len());
+            let fits = chosen.is_some_and(|index| catalog::slot(item).is_some() && slot_of(&fit.modules[index]) == catalog::slot(item));
+            if how == How::Replace && !fits {
+                return Err(if chosen.is_some() { "槽位不同，换不了" } else { "先选中一件同槽位的装备" }.to_owned());
+            }
+            if let (Some(index), true, true) = (chosen, fits, how != How::Add) {
+                let before = catalog::name(fit.modules[index].type_id);
+                let charges = catalog::charges(item);
+                for index in together(fit, index) {
+                    let module = &mut fit.modules[index];
+                    module.type_id = item;
+                    if module.state != Some(ModState::Offline) {
+                        module.state = Some(catalog::default_state(item));
+                    }
+                    if !module.charge_type_id.as_ref().is_some_and(|charge| charges.contains(charge)) {
+                        module.charge_type_id = Presence::Null;
+                    }
+                    module.mutation = Presence::Missing;
+                }
+                return Ok(format!("{before} 换成了 {name}"));
+            }
+        }
+        Kind::Charge if how != How::Add => {
+            if let Some(index) = row(List::Module).filter(|&index| fit.modules.get(index).is_some_and(|module| catalog::charges(module.type_id).contains(&item))) {
+                for index in together(fit, index) {
+                    fit.modules[index].charge_type_id = Presence::Value(item);
+                }
+                return Ok(format!("装上了 {name}"));
+            }
+        }
+        Kind::Drone if how != How::Add => {
+            if let Some(drones) = row(List::Drone).and_then(|index| fit.drones.get_mut(index)) {
+                let before = catalog::name(std::mem::replace(&mut drones.type_id, item));
+                drones.mutation = Presence::Missing;
+                return Ok(format!("{before} 换成了 {name}"));
+            }
+        }
+        Kind::Fighter if how != How::Add => {
+            if let Some(fighter) = row(List::Fighter).and_then(|index| fit.fighters.get_mut(index)) {
+                let before = catalog::name(std::mem::replace(&mut fighter.type_id, item));
+                let most = catalog::attribute(item, exfa_core::data::a::fighterSquadronMaxSize).unwrap_or(1.0) as u64;
+                fighter.quantity = fighter.quantity.min(most);
+                return Ok(format!("{before} 换成了 {name}"));
+            }
+        }
+        _ => {}
+    }
+    if add_item(fit, item) { Ok(format!("加上了 {name}")) } else { Err(format!("{name} 不能装在这里")) }
+}
+
+/// Puts the loose modules of this type into one group, or takes the group apart again.
+pub fn group_or_split(fit: &mut Fit, index: usize) {
+    let Some(module) = fit.modules.get(index).cloned() else { return };
+    if module.group.as_ref().is_some() {
+        for index in together(fit, index) {
+            fit.modules[index].group = Presence::Missing;
+        }
+        return;
+    }
+    let next = 1 + fit.modules.iter().filter_map(|module| module.group.as_ref().copied()).max().unwrap_or(0);
+    for other in fit.modules.iter_mut().filter(|other| other.type_id == module.type_id && other.group.as_ref().is_none()) {
+        other.group = Presence::Value(next);
+    }
+}
+
+pub fn remove_modules(fit: &mut Fit, index: usize) {
+    let gone = together(fit, index);
+    let mut at = 0;
+    fit.modules.retain(|_| { at += 1; !gone.contains(&(at - 1)) });
 }

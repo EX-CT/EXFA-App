@@ -4,7 +4,9 @@ use serde_json::Value;
 
 /// The engine request for a fit of the library. Fast; the calculation itself can then run in the background.
 pub fn request(library: &Library, fit: &str) -> Result<String, String> {
-    resolve(library, fit).map(|request| request.to_string()).map_err(|error| error.message)
+    let mut request = resolve(library, fit).map_err(|error| error.message)?;
+    request["options"]["price"] = Value::Bool(true);
+    Ok(request.to_string())
 }
 
 pub fn run(request: &str) -> Result<Value, String> {
@@ -36,58 +38,19 @@ pub fn text(value: f64, decimals: usize) -> String {
     if fraction.is_empty() { format!("{sign}{grouped}") } else { format!("{sign}{grouped}.{fraction}") }
 }
 
-pub struct Section {
-    pub title: &'static str,
-    pub rows: Vec<(&'static str, String)>,
+/// Money the way players say it: 1.23 亿, 456 万.
+pub fn isk(value: f64) -> String {
+    match value.abs() {
+        size if size >= 1e8 => format!("{} 亿", text(value / 1e8, 2)),
+        size if size >= 1e4 => format!("{} 万", text(value / 1e4, if size >= 1e6 { 0 } else { 1 })),
+        _ => text(value, 0),
+    }
 }
 
-pub fn sections(stats: &Value) -> Vec<Section> {
-    let n = |path: &str| number(stats, path);
-    let t = |path: &str, decimals: usize| text(n(path), decimals);
-    let resists = |layer: &str| {
-        let values = ["em", "thermal", "kinetic", "explosive"].map(|kind| format!("{:.0}%", (1.0 - n(&format!("/defense/resonance/{layer}/{kind}"))) * 100.0));
-        values.join(" / ")
-    };
-    let tank: f64 = ["armor_repair", "hull_repair", "passive_shield", "shield_repair"].iter()
-        .map(|kind| n(&format!("/defense/tank/sustained_effective/{kind}"))).sum();
-    let capacitor = if stats.pointer("/capacitor/stable") == Some(&Value::Bool(true)) {
-        format!("稳定，{}%", t("/capacitor/stable_percent", 1))
-    } else {
-        let seconds = n("/capacitor/depletes_in_s");
-        format!("撑 {} 分 {:02} 秒", (seconds / 60.0).floor(), (seconds % 60.0).floor())
-    };
-    vec![
-        Section { title: "火力", rows: vec![
-            ("每秒伤害", t("/offense/total/dps/total", 1)),
-            ("一轮齐射", t("/offense/total/volley/total", 0)),
-            ("武器", t("/offense/total/weapon_dps", 1)),
-            ("无人机", t("/offense/total/drone_dps", 1)),
-        ] },
-        Section { title: "防御", rows: vec![
-            ("有效血量", t("/defense/ehp/total", 0)),
-            ("护盾 / 装甲 / 结构", format!("{} / {} / {}", t("/defense/hp/shield", 0), t("/defense/hp/armor", 0), t("/defense/hp/hull", 0))),
-            ("护盾抗性", resists("shield")),
-            ("装甲抗性", resists("armor")),
-            ("结构抗性", resists("hull")),
-            ("持续回血（有效）", format!("{}/秒", text(tank, 1))),
-        ] },
-        Section { title: "电容", rows: vec![
-            ("容量", t("/capacitor/capacity", 0)),
-            ("状态", capacitor),
-            ("每秒净变化", t("/capacitor/delta_gj_s", 1)),
-        ] },
-        Section { title: "机动", rows: vec![
-            ("最高速度", format!("{} 米/秒", t("/navigation/max_velocity", 0))),
-            ("起跳时间", format!("{} 秒", t("/navigation/align_time_s", 2))),
-            ("信号半径", format!("{} 米", t("/navigation/signature_radius", 0))),
-            ("跃迁速度", format!("{} 天文单位/秒", t("/navigation/warp_speed_au_s", 2))),
-        ] },
-        Section { title: "锁定", rows: vec![
-            ("最远距离", format!("{} 公里", text(n("/targeting/max_range_m") / 1000.0, 1))),
-            ("目标数量", t("/targeting/max_targets", 0)),
-            ("扫描分辨率", t("/targeting/scan_resolution", 0)),
-        ] },
-    ]
+/// 75 -> "1 分 15 秒"
+pub fn duration(seconds: f64) -> String {
+    let seconds = seconds.round();
+    if seconds < 60.0 { format!("{seconds:.0} 秒") } else { format!("{:.0} 分 {:02.0} 秒", (seconds / 60.0).floor(), seconds % 60.0) }
 }
 
 /// Used and available amount of a resource, for the bars.
@@ -122,6 +85,20 @@ pub fn problems(stats: &Value) -> Vec<String> {
             "MISSING_SKILL" => "技能不够",
             _ => return problem["message"].as_str().unwrap_or(code).to_owned(),
         };
-        format!("{label}：{}", problem["message"].as_str().unwrap_or_default())
+        format!("{label}：{}", details(problem, stats).unwrap_or_else(|| problem["message"].as_str().unwrap_or_default().to_owned()))
     }).collect()
+}
+
+/// The facts of a problem without the engine's English: which module, or how much of how much.
+fn details(problem: &Value, stats: &Value) -> Option<String> {
+    let message = problem["message"].as_str()?;
+    if let Some(index) = problem["module_index"].as_u64() {
+        let item = stats["modules"].as_array()?.iter().find(|module| module["module_index"].as_u64() == Some(index))?["type_id"].as_u64()?;
+        let most = message.rsplit_once(", max ").map(|(_, most)| format!("，最多 {most}")).unwrap_or_default();
+        return Some(crate::catalog::name(item) + &most);
+    }
+    let last = |side: &str| side.split_whitespace().filter_map(|word| word.parse::<f64>().ok()).next_back();
+    let (used, total) = message.split_once(" > ")?;
+    let slot = match message.split_whitespace().next()? { "High" => "高槽 ", "Mid" => "中槽 ", "Low" => "低槽 ", "Rig" => "改装件 ", "Subsystem" => "子系统 ", _ => "" };
+    Some(format!("{slot}用了 {}，只有 {}", text(last(used)?, 1), text(last(total)?, 1)))
 }
