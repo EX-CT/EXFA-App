@@ -4,18 +4,18 @@
 // Every import goes through the formats layer; JSON documents/libraries go through @exfa/format migrate.
 import { useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { applyBranch, branchDiverged, migrateFitDocument, packageGroup, restoreHistory } from '@exfa/format';
+import { applyBranch, branchDiverged, migrateFitDocument, restoreHistory } from '@exfa/format';
 import type { Dataset } from '../data/dataset';
 import { uid, type FitDoc, type Fleet, type Group, type Library } from '../fit/model';
 import {
   DEFAULT_WS, deleteFleet, deleteFits, deleteFolder, duplicateFit, entityWs, filterWorkspace, fleetsOf, importPackage,
-  joinFleet, leaveFleets, makeBackup, mergeLibrary, moveFleet, moveFits, newGroupDoc, normFolder, normTags, packageToFile,
+  joinFleet, leaveFleets, makeBackup, mergeLibrary, moveFleet, moveFits, newGroupDoc, normFolder, normTags,
   parseBackup, parseTags, removeGroup, removeWorkspace, renameFit, renameFolder, searchFits, setDocWs, setEntityWs,
   setFleetRole, tagFits, updateFits, upsertGroup, upsertWorkspace, workspacesOf, wsCounts, wsFolders, wsRegister, wsTags,
 } from '../fit/library';
 import { exportFits, importFits, libraryFromStructured } from '../formats';
 import { importPyfaDb, isSqlite } from '../formats/pyfadb';
-import { filesToLibrary, isZip, splitPackages, unzipFiles } from '../formats/zipfiles';
+import { filesToLibrary, isZip, installNotes, problemNotes, shareFile, splitPackages, unzipFiles } from '../formats/zipfiles';
 import { seedDemoWorkspace } from '../data/demo';
 import { saveUserImplantSets, userImplantSets } from '../data/sdePresets';
 import type { StoreStatus } from '../store';
@@ -192,9 +192,11 @@ export function FitBrowser({ ds, lib, activeId, status, wsId, onWs, onOpenGroup,
     onOpenGroup(g.id);
   };
   const exportGroup = (g: Group) => {
-    const file = packageToFile(packageGroup(lib, g), g.name || 'group');
-    download(file.path.slice(file.path.lastIndexOf('/') + 1), file.text, 'application/json');
-    setMsg(`${t('exported')}: ${g.name} (exfa/package@1)`);
+    try {
+      const file = shareFile(lib, { kind: 'group', id: g.id });
+      download(file.path, file.text, 'application/json');
+      setMsg(`${t('exported')}: ${g.name} (exfa/package@1)`);
+    } catch (e) { setMsg((e as Error).message); }
   };
   const removeGroupWs = (g: Group) => {
     if (!window.confirm(t('Delete this configuration group?'))) return;
@@ -257,10 +259,12 @@ export function FitBrowser({ ds, lib, activeId, status, wsId, onWs, onOpenGroup,
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (isZip(bytes)) {
           const { packages, files: ff } = splitPackages(unzipFiles(bytes));
-          const m = mergeLibrary(l, filesToLibrary(ff), wsId);
+          const { library, problems } = filesToLibrary(ff);
+          const m = mergeLibrary(l, library, wsId);
           l = m.lib; total += m.added.length + m.updated.length; first ??= m.added[0] ?? m.updated[0] ?? null;
-          for (const p of packages) { const r = importPackage(l, p, wsId); l = r.lib; }
-          notes.push(`${file.name}: zip, ${m.added.length} ${t('added')}, ${m.updated.length} ${t('updated')}, ${m.skipped.length} ${t('skipped')}${packages.length ? `, ${packages.length} ${t('package(s)')}` : ''}`);
+          const bad: string[] = [];
+          for (const p of packages) { try { l = importPackage(l, p, wsId).lib; } catch (e) { bad.push((e as Error).message); } }
+          notes.push(`${file.name}: zip, ${m.added.length} ${t('added')}, ${m.updated.length} ${t('updated')}, ${m.skipped.length} ${t('skipped')}${[...(packages.length ? [`${packages.length} ${t('package(s)')}`] : []), ...problemNotes(problems), ...bad].map((x) => `, ${x}`).join('')}`);
           continue;
         }
         if (isSqlite(bytes)) {
@@ -288,8 +292,9 @@ export function FitBrowser({ ds, lib, activeId, status, wsId, onWs, onOpenGroup,
           const j = JSON.parse(text);
           if (j?.format === 'exfa/package@1') {
             const r = importPackage(l, j, wsId);
-            l = r.lib; total += Object.keys(j.library?.fits ?? {}).length;
-            notes.push(`${file.name}: ${t('package')}${r.issues.length ? `; ${t('warnings')}: ${r.issues.join('; ')}` : ''}`);
+            l = r.lib; total += r.result.added.length + r.result.updated.length;
+            if (r.result.root.kind === 'fit') first ??= r.result.root.id;
+            notes.push(`${file.name}: ${installNotes(r.result)}`);
             continue;
           }
           const doc = j?.format === 'exfa/fit@1' ? migrateFitDocument(j, uid()) : null;
