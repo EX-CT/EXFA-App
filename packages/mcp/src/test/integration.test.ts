@@ -76,7 +76,7 @@ describe(`exfa-mcp (rpc adapter, ${basename(ENGINE_BIN)})`, { skip: !haveEngine 
         [5, "%", "5% bonus to Rapid Light Missile, Heavy Missile and Heavy Assault Missile Launcher rate of fire"],
       ],
     );
-    assert.equal(cc.per_level[0].line, "2.5% bonus to Light Missile, Heavy Missile and Heavy Assault Missile damage");
+    assert.equal(cc.per_level[0].line, "5% bonus to Kinetic Light Missile, Heavy Missile and Heavy Assault Missile damage");
     assert.ok(hac.per_level.every((x: any) => x.text_zh && !/[<>]/.test(x.text_zh) && !/[<>]/.test(x.text)), "markup stripped");
     assert.deepEqual(s.traits.misc, []);
     // the HAC rate-of-fire line per level: launcher DPS at HAC V / HAC IV = (1 - 4*5%) / (1 - 5*5%)

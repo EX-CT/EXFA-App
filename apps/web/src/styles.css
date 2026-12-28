@@ -371,3 +371,34 @@ aside.left .leftbody { flex: 1; min-height: 0; overflow: auto; }
 .metric-pin svg { width: 11px; height: 11px; fill: currentColor; }
 .strip-table .tiny { min-height: 18px; padding: 1px 5px; font-size: 10px; }
 .compare-strip .hint { margin: 2px 0 0; }
+
+/* Fleet simulation (dock tab "groups"): two lanes of ship cards */
+.groups-panel { container-type: inline-size; display: flex; flex-direction: column; gap: 4px; }
+.groups-panel .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.groups-panel .group-status { min-width: 52px; text-align: right; }
+.fleet-lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: start; }
+@container (max-width: 560px) { .fleet-lanes { grid-template-columns: minmax(0, 1fr); } }
+.fleet-lane { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.fleet-lane h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; padding: 3px 0; border-bottom: 2px solid var(--info); }
+.fleet-lane.hostile h4 { border-color: var(--bad); }
+.fleet-total, .fleet-stats { display: flex; flex-wrap: wrap; gap: 1px 10px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.fleet-total i, .fleet-stats i { color: var(--mut); font-style: normal; font-size: 11px; }
+.fleet-card { display: flex; flex-direction: column; gap: 3px; padding: 5px 6px; border: 1px solid var(--line2); border-radius: 4px; background: var(--panel2); }
+.fleet-card-head { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.fleet-card-head .fleet-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.fleet-fit, .fleet-add-ship { width: 100%; min-width: 0; color: var(--mut); }
+.fleet-hit { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; padding: 2px 6px; border-left: 3px solid var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.fleet-hit.holds { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.fleet-hit.dies b { color: var(--bad); } .fleet-hit.holds b { color: var(--ok); }
+.fleet-rel { border-left: 2px solid var(--ok); padding-left: 4px; }
+.fleet-rel.command { border-color: var(--info); } .fleet-rel.attack { border-color: var(--bad); } .fleet-rel.off { opacity: .5; }
+.fleet-rel-head { display: flex; align-items: flex-start; gap: 4px; }
+.fleet-rel-text { flex: 1; min-width: 0; min-height: 18px; padding: 0 2px; border-color: transparent; background: none; text-align: left; overflow-wrap: anywhere; }
+.fleet-rel-edit { display: flex; flex-direction: column; gap: 4px; padding: 3px 0 5px 18px; }
+.fleet-rel-edit .chips { margin: 0; align-items: center; } .fleet-rel-edit .chips .typeicon { vertical-align: middle; }
+.fleet-rel-edit .chips button.hostile { border-style: dashed; }
+.fleet-add { margin: 0; } .fleet-add:empty { display: none; }
+.fleet-role { flex: none; padding: 0 5px; border: 1px solid var(--line2); border-radius: 8px; color: var(--mut); font-size: 11px; }
+.fleet-card-head input[type=number] { appearance: textfield; text-align: center; }
+.fleet-card-head input[type=number]::-webkit-inner-spin-button { display: none; }
+.fleet-cap-out { color: var(--warn); }

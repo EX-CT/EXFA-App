@@ -36,6 +36,7 @@ Transports: **stdio**, and **Streamable HTTP** (`--http`; stateless, `POST /mcp`
 | `validate_fit` | violations with module names and fix hints, resource usage, missing skills |
 | `compute_fit` | full stats: compact summary + named metrics, or `detail: "full"` with `sections`. The summary includes mining yield, outgoing remote repair / cap transfer (with spool range), bombs to kill, overheat burnout, validation (codes, missing skills by name, fix hints), capacitor recharge, agility / mass / warp distance, probe size. With docs/23 price inputs (`price_overrides`, `prices`, `price: true`) the engine's `price` block comes back unchanged. `detail: "full"` is the engine's calc output verbatim (identical to a `compute_batch` result's stats); the MCP's `request_hash` / `notes` / `engine` are in the result `_meta["exfa-mcp"]`. Fit-level `damage_pattern` / `target_profile` may be the engine's built-ins (`{"builtin": "Uniform"}`) |
 | `compute_batch` | many fits in one engine call (docs/23 BatchRequest → BatchResponse, passed through): `fits`, `base` + `variants` (JSON Patch, `swap_type`), `product` / `sweep` (capped by `max_combinations`); `fields`, `deltas`, `filter`, `sort_by`, `top_n`; batch-wide and per-variant `price_overrides`. Fit sources may use names, EFT or DNA. A fit the MCP cannot normalise goes to the engine unchanged and errors in place (its index), never the whole batch. Needs an engine with the `batch` RPC (else `UNKNOWN_METHOD`) |
+| `compute_group` | a fleet and its opponents in one call: `ships` (any fits, with `side` and `count`) and `relations` — `project` (remote repair, webs, scrams, neuts, ECM …; `items` picks modules / drones by name), `command` (bursts), `attack` (at a distance, with target speed and angle). Returns totals per side, damage taken / repairs / estimated time to kill per attacked ship, metrics per ship, and diagnostics such as one repairer assigned to two targets |
 | `compare_fits` | 2–20 fits in one batch → metric × fit table with deltas and the best fit per metric |
 | `what_if` | add/remove/replace modules, state, ammo, skills, drones, implants, boosters, profiles, options → deltas per scenario |
 | `suggest_modules` | ranks every compatible module for a slot (fill it, or replace module *i*) by a goal (`dps`, `ehp`, `tank`, `speed`, `align`, `cap_stability`, `lock_range` … or a weighted mix) by computing each candidate. Drops candidates that add violations; `min`/`max` limits on any metric |
@@ -113,7 +114,7 @@ straight from the release.
      }
      ```
 
-To pin a version, replace `latest/download/exfa-mcp.tgz` with e.g. `download/mcp-v0.4.2/exfa-mcp-0.4.2.tgz`. To install
+To pin a version, replace `latest/download/exfa-mcp.tgz` with e.g. `download/mcp-v0.5.0/exfa-mcp-0.5.0.tgz`. To install
 globally, run `npm install -g https://github.com/EX-CT/EXFA-App/releases/latest/download/exfa-mcp.tgz` and use `"command": "exfa-mcp"`. Check the install with
 `npx -y --package=https://github.com/EX-CT/EXFA-App/releases/latest/download/exfa-mcp.tgz exfa-mcp --help`.
 

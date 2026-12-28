@@ -1,0 +1,2 @@
+# EXFA-Engine release the site is built with. The dataset follows it: release.json of that release names its sde_tag.
+ENGINE_TAG=v0.2.4

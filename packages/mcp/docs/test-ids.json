@@ -124,6 +124,11 @@
    ]
   },
   {
+   "id": "mcp.features.compute-group",
+   "description": "compute_group simulates both sides: repairs and webs land, attacks add up, over-assignment is reported",
+   "file": "src/test/features.test.ts"
+  },
+  {
    "id": "mcp.features.compute-graph-stats",
    "description": "compute_graph: lock time and mobility agree with the fit stats; damage vs a target profile",
    "file": "src/test/features.test.ts"
@@ -547,6 +552,11 @@
    "inventory": [
     "ENG-PRICE-001"
    ]
+  },
+  {
+   "id": "mcp.unit.group-prepare",
+   "description": "compute_group resolves ships and item names, assigns item ids and rejects relations that cannot be used",
+   "file": "src/test/unit.test.ts"
   },
   {
    "id": "mcp.unit.batch-prepare",

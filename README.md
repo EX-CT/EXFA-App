@@ -27,6 +27,9 @@ all computation runs locally in a Web Worker (Rust→WASM).
   scenarios (custom targets: range/speed/angle/sig + library-fit resists) and an engine-driven
   graph dock (every axis the engine offers, multi-fit × multi-scenario lines, legend toggles,
   crosshair, CSV/PNG export).
+* **Fleets and opponents** (dock tab "Groups"): your ships on one side, a hypothetical opponent on the other. Say who
+  repairs, boosts, disrupts or attacks whom, with distances and ship counts; every change is recalculated and each ship shows
+  what it takes, what it repairs and about how long it lives.
 * **Characters**: built-in all-0/all-5, manual sheets, alpha-clone caps, and **ESI sign-in**
   (EVE SSO v2 PKCE) to import trained skills and implants straight into the fit.
 * **Formats**: EFT / DNA / ESI-JSON / XML / eftcfg import (WASM formats engine, or a built-in
@@ -54,13 +57,12 @@ all computation runs locally in a Web Worker (Rust→WASM).
 Everything the site needs is downloaded from sibling releases — nothing is compiled from Rust or SDE
 here:
 
-* `apps/web/public/data/dataset-*.json.gz`, `presets-web.json` — latest `sde-*` release of
+* `apps/web/public/data/dataset-*.json.gz`, `presets-web.json` — the `sde-*` release that the engine in `engine.lock` was built from, in
   [EX-CT/EXFA-Data](https://github.com/EX-CT/EXFA-Data) (`tools/slim-presets.mjs` slims `presets.json`).
 * `apps/web/public/prices/latest.json.gz` — newest `prices-*`-tagged release of EXFA-Data (release
   **list**, not `/releases/latest` — that endpoint points at the Latest-marked `sde-*` release).
-* `apps/web/public/engines/f/{exfa_wasm.wasm,exfa_formats_wasm.wasm}` — latest EXFA-Engine release
-  assets (`exfa-wasm32-wasip1.wasm`, `exfa_formats_wasm.wasm`), the in-browser stats/graphs and
-  format-import engines.
+* `apps/web/public/engines/f/exfa_wasm.wasm` — the EXFA-Engine release named in `engine.lock` (stats, graphs, prices
+  and formats). To move the site to a new engine and game data, change that one line.
 
 ## Configuration (repo variables / secrets)
 

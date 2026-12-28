@@ -17,25 +17,28 @@ const batchOf = (lib: Library, groupId: string): BatchEntry[] => {
 };
 
 describe('data/demo', () => {
-  it('web.unit.demo-seed: creates the example workspace with 5 fits, 5 actors and 3 directed relations', () => {
+  it('web.unit.demo-seed: creates the example workspace with 6 fits, an opponent and directed relations', () => {
     const { lib, ws, groupId } = seeded();
     expect(ws).toBe(DEMO_WS);
     expect(workspacesOf(lib).map((w) => w.id)).toContain(DEMO_WS);
     const fits = Object.values(lib.fits).filter((f) => docWs(f) === DEMO_WS);
-    expect(fits).toHaveLength(5);
+    expect(fits).toHaveLength(6);
     const g = lib.groups![groupId!];
     expect(entityWs(lib, g.id)).toBe(DEMO_WS);
-    expect(g.actors).toHaveLength(5);
+    expect(g.actors.map((a) => a.side ?? 'friendly')).toEqual([...Array(5).fill('friendly'), 'hostile']);
     expect(g.relations.filter((r) => r.kind === 'command')).toHaveLength(1);
     const proj = g.relations.filter((r) => r.kind === 'project');
-    expect(proj).toHaveLength(2);
+    expect(proj).toHaveLength(3); // two repair assignments and a web on the opponent
+    expect(g.relations.filter((r) => r.kind === 'attack')).toHaveLength(4);
+    const guns = fits.flatMap((f) => f.fit.modules).filter((m) => m.type_id === id('200mm AutoCannon II'));
+    expect(guns.length > 0 && guns.every((m) => m.charge_type_id != null)).toBe(true); // unloaded guns do no damage
     expect(proj.every((r) => (r.source_item_ids?.length ?? 0) > 0)).toBe(true);
   });
 
   it('web.unit.demo-compile: group compiles to one batch; command boosts 4 actors, reps select 2+1 modules', () => {
     const { lib, groupId } = seeded();
     const batch = batchOf(lib, groupId!);
-    expect(batch).toHaveLength(5);
+    expect(batch).toHaveLength(6);
     const byLabel = Object.fromEntries(batch.map((f) => [f.label, f]));
     const cmd = lib.groups![groupId!].relations.find((r) => r.kind === 'command')!;
     for (const t of cmd.targets) {
@@ -58,7 +61,7 @@ describe('data/demo', () => {
     const b = seedDemoWorkspace(ds, a.lib);
     expect(b.groupId).toBe(a.groupId);
     expect(b.lib).toBe(a.lib);
-    expect(Object.keys(b.lib.fits)).toHaveLength(5);
+    expect(Object.keys(b.lib.fits)).toHaveLength(6);
   });
 
   it('web.unit.demo-isolation: user data in other workspaces is untouched', () => {

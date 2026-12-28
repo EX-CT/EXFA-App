@@ -1,14 +1,14 @@
 {
   "name": "@ex-ct/exfa-mcp",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Engine-agnostic MCP server for EVE Online ship fitting (search, validate, compute, compare, optimise) on top of any EXFA contract engine",
   "scripts": {
-    "build": "tsc -p .",
+    "build": "node tools/vendor-format.mjs && tsc -p .",
     "start": "node dist/main.js",
     "start:http": "node dist/main.js --http",
     "test": "npm run build && node --test --test-concurrency=1 dist/test/*.test.js",
     "schemas": "npm run build && node dist/tools/dump-schemas.js",
-    "prepare": "tsc -p ."
+    "prepare": "node tools/vendor-format.mjs && tsc -p ."
   },
   "repository": {
     "type": "git",
@@ -33,10 +33,14 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@exfa/format": "github:EX-CT/EXFA-Format#v1.3.0",
     "@types/node": "^26.6.4",
     "typescript": "^7.0.2"
   },
   "type": "module",
+  "imports": {
+    "#format": "./dist/vendor/format/index.js"
+  },
   "bin": {
     "exfa-mcp": "dist/main.js"
   },

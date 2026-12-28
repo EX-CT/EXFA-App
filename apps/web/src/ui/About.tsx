@@ -20,8 +20,8 @@ export function About({ status, st, ds, build, datasetMs, engineMs, firstCalcMs 
     [t('Provenance (engine)'), <span className="about-prov">{st?.provenance ? <>SDE {st.provenance.sde_build}{st.provenance.sde_revision ? ` r${st.provenance.sde_revision}` : ''} ({st.provenance.sde_source ?? '?'}) · <code title={st.provenance.sde_hash}>{String(st.provenance.sde_hash ?? '').slice(0, 19)}</code>
       {' · '}{t('prices')}: {st.provenance.price_source ?? '—'}{st.provenance.price_snapshot_id ? ` ${st.provenance.price_snapshot_id}` : ''} · {local(st.provenance.snapshot_time)}</> : t('not reported by this engine')}</span>],
     [t('Startup timings'), <span className="about-timings">{t('Dataset')}: {duration(datasetMs)} · {t('Engine')}: {duration(engineMs)} · {t('First calc')}: {duration(firstCalcMs)}</span>],
-    [t('Graphs and formats'), t('Engine v0.2.0 WASM')],
-    [t('Engine release'), <>{build?.engine_release ? <a href={build.engine_release_url}>{build.engine_release}</a> : 'v0.2.0'} · LGPL-3.0-or-later</>],
+    [t('Graphs and formats'), t('EXFA Engine (WASM)')],
+    [t('Engine release'), <>{build?.engine_release ? <a href={build.engine_release_url}>{build.engine_release}</a> : '—'} · LGPL-3.0-or-later</>],
     [t('Dataset'), <span className="about-dataset">SDE {raw.sde?.build} ({raw.sde?.release_date?.slice(0, 10)}) · r{raw.dataset_revision ?? 1} · {raw.generator}
       {build?.dataset_tag ? <> · <a href={`${GH}/EXFA-Data/releases/tag/${build.dataset_tag}`}>{build.dataset_tag}</a></> : null}</span>],
     [t('Price snapshot'), <span className="about-prices">{build?.prices_snapshot ? <a href={`${GH}/EXFA-Data/releases/tag/${build.prices_snapshot}`}>{build.prices_snapshot}</a> : '—'}</span>],
