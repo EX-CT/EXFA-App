@@ -1,5 +1,5 @@
 //! "What if": the fit with one thing changed, and the numbers that tell the versions apart.
-use crate::{catalog::{self, Role}, lang::t, model::{self, How, List, Picked}, stats, tf};
+use crate::{alternatives, catalog::{self, Role}, lang::t, model::{self, How, List, Picked}, stats, tf};
 use exfa_format::{FitDocument, Library, ModState, Presence};
 use serde_json::{json, Value};
 
@@ -116,6 +116,8 @@ pub fn columns(role: Role) -> Vec<&'static Metric> {
 pub enum Question {
     #[default]
     Variations,
+    /// The alternatives that are written in the fit.
+    Alternatives,
     Charges,
     Offline,
     Characters,
@@ -155,6 +157,16 @@ pub fn scenarios(library: &Library, fit: &FitDocument, picked: Option<Picked>, p
             for item in catalog::variations(own).into_iter().filter(|item| *item != own) {
                 let unloads = row.and_then(|index| fit.fit.modules[index].charge_type_id.as_ref()).is_some_and(|charge| !catalog::charges(item).contains(charge));
                 add(format!("{}{}", catalog::name(item), if unloads { t(" (needs other ammo)", "（要换弹药）") } else { "" }), item, &|fit| { let _ = model::place(&mut fit.fit, Some(picked), item, How::Replace); });
+            }
+        }
+        (Question::Alternatives, _) => {
+            // Of the chosen row, or of the whole fit.
+            let own = picked.and_then(|picked| alternatives::of(fit, picked)).map(|own| own.id.clone());
+            let now = exfa_format::current_picks(fit);
+            for alternative in fit.alternatives.iter().filter(|alternative| own.as_ref().is_none_or(|own| alternative.id == *own)) {
+                for (index, option) in alternative.options.iter().enumerate().filter(|(index, _)| now.get(&alternative.id) != Some(index)) {
+                    add(alternatives::option_line(option), option.type_id, &|fit| alternatives::choose(fit, &[(alternative.id.clone(), index)].into()));
+                }
             }
         }
         (Question::Charges, _) => {

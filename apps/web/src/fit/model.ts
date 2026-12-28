@@ -20,7 +20,7 @@ export type FitDoc = FitDocument;
 export type ProjectedFit = FitDocument['links']['projected_fits'][number];
 
 export type MarketMode = 'smart' | 'replace' | 'add';
-export type MarketSelection = { list: 'modules' | 'drones' | 'fighters' | 'cargo'; index: number } | null;
+export type MarketSelection = { list: 'modules' | 'drones' | 'fighters' | 'cargo' | 'implants' | 'boosters'; index: number } | null;
 export type MarketPickNote =
   | { kind: 'added'; typeId: number }
   | { kind: 'loaded'; typeId: number }
@@ -64,30 +64,6 @@ export const patchLinks = (doc: FitDoc, patch: Partial<FitDoc['links']>): FitDoc
 /** Document -> contract FitRequest (format resolveFit; branches are already applied to the stored document). */
 export function requestFor(lib: Library, doc: FitDoc): FitRequest {
   return resolveFit(doc.fit, { library: lib, refs: doc.refs, links: doc.links, document_id: doc.id });
-}
-
-/** Switches every module/drone/cargo item carrying `altId` to the alternative's option `optionIndex`, using the same
- *  mapping as format applyBranch (type, charge for modules, quantity for stacks). */
-export function applyAlternativeOption(doc: FitDoc, altId: string, optionIndex: number): FitDoc {
-  const alt = doc.alternatives.find((a) => a.id === altId);
-  const opt = alt?.options[optionIndex];
-  if (!alt || !opt) return doc;
-  const pick = <T extends { alt_id?: string | null; type_id: number; charge_type_id?: number | null; quantity?: number }>(item: T, list: 'modules' | 'drones' | 'cargo'): T => {
-    if (item.alt_id !== altId) return item;
-    const next = { ...item, type_id: opt.type_id };
-    if (list === 'modules' && Object.hasOwn(opt, 'charge_type_id')) next.charge_type_id = opt.charge_type_id ?? null;
-    if (list !== 'modules' && typeof opt.quantity === 'number') next.quantity = opt.quantity;
-    return next;
-  };
-  return {
-    ...doc,
-    fit: {
-      ...doc.fit,
-      modules: doc.fit.modules.map((m) => pick(m, 'modules')),
-      drones: doc.fit.drones.map((d) => pick(d, 'drones')),
-      cargo: doc.fit.cargo.map((c) => pick(c, 'cargo')),
-    },
-  };
 }
 
 /** Rack position (Pyfa: drag a module onto another slot of the same rack): the module at `from` takes the place of

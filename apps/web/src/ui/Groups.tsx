@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   compileGroup, summarizeGroup, type CompiledGroup, type Group, type GroupActor, type GroupBatchResponse, type GroupDiagnostic,
-  type GroupRelation,
+  type GroupRelation, referencedFit,
 } from '@exfa/format';
 import type { FitDoc, Library } from '../fit/model';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../fit/library';
 import { countOf, draftRelation, hasBursts, sideOf, sourceItems, type RelationDraft, type Side, type SourceItem } from '../fit/groupItems';
 import { metric } from '../fit/metrics';
+import { fitName, fitTitle, partName } from '../fit/levels';
 import { fmt, InlineEdit, TypeIcon } from './common';
 import { engineBatch, type Engine, type FitStats } from '../engine/adapter';
 import type { Dataset } from '../data/dataset';
@@ -66,6 +67,7 @@ function explain(d: GroupDiagnostic, group: Group, name: (id: string) => string,
   const text = (() => {
     switch (d.code) {
       case 'FIT_MISSING': return t('{actor}: its fit is no longer in the library.');
+      case 'VARIANT_MISSING': return t('{actor}: this variant of the fit is no longer there.');
       case 'BAD_COUNT': return t('{actor}: the number of ships must be a whole number from 1.');
       case 'ITEM_MISSING': return t('{source}: a selected item is no longer on the fit.');
       case 'ITEM_OVER_ASSIGNED': return t('{source}: {items} is assigned to more ships than it can act on at once, so the result is too high.');
@@ -167,7 +169,7 @@ const withParam = (r: GroupRelation, key: string, v: number | undefined) => {
 
 export function Groups({ ds, lib, groupId, wsId, engine, onLib, onSelect, onOpenFit }: {
   ds: Dataset; lib: Library; groupId: string | null; wsId: string; engine: Engine | null;
-  onLib: (lib: Library) => void; onSelect: (id: string | null) => void; onOpenFit: (id: string) => void;
+  onLib: (lib: Library) => void; onSelect: (id: string | null) => void; onOpenFit: (id: string, variant?: string) => void;
 }) {
   const group: Group | null = groupId ? lib.groups[groupId] ?? null : null;
   const fits = useMemo(() => Object.values(filterWorkspace(lib, wsId).fits).sort((a, b) => a.name.localeCompare(b.name)), [lib, wsId]);
@@ -201,10 +203,10 @@ export function Groups({ ds, lib, groupId, wsId, engine, onLib, onSelect, onOpen
   const actors = new Map((group?.actors ?? []).map((a) => [a.id, a]));
   const name = (id: string) => {
     const a = actors.get(id);
-    return a ? `${a.label || lib.fits[a.fit_id]?.name || t('(no fit)')}${countOf(a) > 1 ? ` ×${countOf(a)}` : ''}` : t('(removed)');
+    return a ? `${a.label || (lib.fits[a.fit_id] && fitTitle(lib.fits[a.fit_id], a.variant_id)) || t('(no fit)')}${countOf(a) > 1 ? ` ×${countOf(a)}` : ''}` : t('(removed)');
   };
   const itemName = (actorId: string, id: string) => {
-    const typeId = sourceItems(ds, lib.fits[actors.get(actorId)?.fit_id ?? '']).find((i) => i.id === id)?.typeId;
+    const typeId = sourceItems(ds, referencedFit(lib, actors.get(actorId)?.fit_id ?? '', actors.get(actorId)?.variant_id)).find((i) => i.id === id)?.typeId;
     return typeId ? ds.name(typeId) : id;
   };
   const addShip = (fitId: string, side: Side) => {
@@ -219,34 +221,41 @@ export function Groups({ ds, lib, groupId, wsId, engine, onLib, onSelect, onOpen
   const card = (a: GroupActor) => {
     const g = group!;
     const doc: FitDoc | undefined = lib.fits[a.fit_id];
+    const own = referencedFit(lib, a.fit_id, a.variant_id);
     const row = rows.get(a.id);
     const patch = (p: Partial<GroupActor>) => onLib(updateGroupActor(lib, g.id, a.id, p));
-    const items = sourceItems(ds, doc);
+    const items = sourceItems(ds, own);
     const engagement = summary?.engagements.find((e) => e.target === a.id);
     const incoming = g.relations.filter((r) => r.enabled !== false && r.kind !== 'attack' && r.targets.includes(a.id));
     const paperDps = row?.stats ? metric('dps')!.get(row.stats) : null;
     const drafts: [RelationDraft, string, boolean][] = [
       ['attack', t('+ Attack'), !!paperDps], ['support', t('+ Support'), items.some((i) => i.use === 'support')],
-      ['ewar', t('+ Ewar'), items.some((i) => i.use === 'ewar')], ['command', t('+ Command'), !!doc && hasBursts(ds, doc)],
+      ['ewar', t('+ Ewar'), items.some((i) => i.use === 'ewar')], ['command', t('+ Command'), !!own && hasBursts(ds, own)],
     ];
     return (
       <div key={a.id} className="fleet-card" data-actor={a.id}>
         <div className="fleet-card-head">
           <Num min={1} width={44} title={t('Number of identical ships')} value={a.count ?? 1} onCommit={(v) => patch({ count: v === 1 ? undefined : v })} />
-          {doc && <TypeIcon id={doc.fit.ship.type_id} size={24} render />}
+          {doc && <TypeIcon id={(own ?? doc).fit.ship.type_id} size={24} render />}
           <InlineEdit className="fleet-name" value={a.label ?? doc?.name ?? ''} placeholder={t('Label')} onCommit={(label) => patch({ label: label || undefined })} />
           {a.role && <span className="fleet-role">{a.role}</span>}
           <span className="right">
             <button className="mini" title={t('Move to the other side')} onClick={() => patch({ side: sideOf(a) === 'hostile' ? undefined : 'hostile' })}>⇄</button>
-            <button className="mini" title={t('Open fit')} disabled={!doc} onClick={() => onOpenFit(a.fit_id)}>↗</button>
+            <button className="mini" title={t('Open fit')} disabled={!doc} onClick={() => onOpenFit(a.fit_id, a.variant_id)}>↗</button>
             <button className="mini" title={t('Remove ship')} onClick={() => onLib(removeGroupActor(lib, g.id, a.id))}>×</button>
           </span>
         </div>
-        <select className="fleet-fit" aria-label={t('Fit')} value={doc ? a.fit_id : ''} onChange={(e) => patch({ fit_id: e.target.value })}>
+        <select className="fleet-fit" aria-label={t('Fit')} value={doc ? a.fit_id : ''} onChange={(e) => patch({ fit_id: e.target.value, variant_id: undefined })}>
           {!doc && <option value="">{t('(select fit)')}</option>}
-          {fits.map((f) => <option key={f.id} value={f.id}>{ds.name(f.fit.ship.type_id)} · {f.name}</option>)}
-          {doc && !fits.includes(doc) && <option value={doc.id}>{ds.name(doc.fit.ship.type_id)} · {doc.name}</option>}
+          {fits.map((f) => <option key={f.id} value={f.id}>{ds.name(f.fit.ship.type_id)} · {fitName(f)}</option>)}
+          {doc && !fits.includes(doc) && <option value={doc.id}>{ds.name(doc.fit.ship.type_id)} · {fitName(doc)}</option>}
         </select>
+        {doc && !!(doc.variants?.length || a.variant_id) && (
+          <select className="fleet-variant" aria-label={t('Variant')} value={a.variant_id ?? ''} onChange={(e) => patch({ variant_id: e.target.value || undefined })}>
+            {[undefined, ...(doc.variants ?? []).map((v) => v.id)].map((id) => <option key={id ?? ''} value={id ?? ''}>{partName(doc, id)}</option>)}
+            {!own && <option value={a.variant_id}>{t('(deleted)')}</option>}
+          </select>
+        )}
         {row?.error ? <div className="error">{row.error.code}: {row.error.message}</div> : (
           <div className="fleet-stats">
             {CARD_METRICS.map((k) => { const m = metric(k)!; const v = row?.stats ? m.get(row.stats) : null; return (
@@ -316,7 +325,7 @@ export function Groups({ ds, lib, groupId, wsId, engine, onLib, onSelect, onOpen
                   {ships.map(card)}
                   <select className="fleet-add-ship" value="" disabled={!fits.length} onChange={(e) => addShip(e.target.value, side)}>
                     <option value="">{fits.length ? (side === 'friendly' ? t('+ Add a ship…') : t('+ Add an opponent…')) : t('No fits in this workspace yet')}</option>
-                    {fits.map((f) => <option key={f.id} value={f.id}>{ds.name(f.fit.ship.type_id)} · {f.name}</option>)}
+                    {fits.map((f) => <option key={f.id} value={f.id}>{ds.name(f.fit.ship.type_id)} · {fitName(f)}</option>)}
                   </select>
                 </section>
               );

@@ -117,7 +117,7 @@ describe('fit/model alternatives + branches', () => {
   });
   it('web.unit.alternatives-branches: addAlternative groups siblings, capture/apply branch, diverged marker, option switch', async () => {
     const { addAlternative, applyBranch, branchDiverged, captureBranch } = await import('@exfa/format');
-    const { applyAlternativeOption } = await import('./model');
+    const { choose } = await import('./alternatives');
     // group-1 modules share the alternative; both get alt_id, options seeded from the current item
     let f = addAlternative(fit(), { list: 'modules', index: 0 }, [442, 448]);
     expect(f.alternatives).toHaveLength(1);
@@ -130,7 +130,7 @@ describe('fit/model alternatives + branches', () => {
     expect(f.alternatives).toHaveLength(2);
     // capture two branches and switch between them
     const base = captureBranch(f, 'base');
-    const alt = applyAlternativeOption(f, f.alternatives[0].id, 1);
+    const alt = choose(miniDataset(), f, { [f.alternatives[0].id]: 1 });
     expect(alt.fit.modules[0].type_id).toBe(442);
     expect(alt.fit.modules[1].type_id).toBe(442); // grouped siblings switch together
     expect(alt.fit.modules[2].type_id).toBe(12066);

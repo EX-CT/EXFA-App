@@ -29,6 +29,7 @@ decided. To go on, append to `steps` and leave the earlier ones as they are.
   "session": "9b2e…",
   "agent": "Claude",
   "fit": "id of a fit in the library",
+  "variant": "id of one of its variants",
   "goal": "Make the Vexor tougher without losing much damage",
   "options": [
     { "key": "A", "name": "Bigger buffer", "text": "Most hit points, less damage" },
@@ -41,7 +42,7 @@ decided. To go on, append to `steps` and leave the earlier ones as they are.
 }
 ```
 
-`ship`, the type id of a hull, stands instead of `fit` for a fit from nothing. An option goes on from the original, or from the option named
+Without `variant` it is about the main of the fit. `ship`, the type id of a hull, stands instead of `fit` for a fit from nothing. An option goes on from the original, or from the option named
 in `from`. `ask` ends the work and lets the user choose; leave it out while there is more to come. Names and texts are for the user, in
 their language (`language` in `desktop.json`).
 
@@ -65,8 +66,10 @@ Items are type ids. Without `count` a change applies to all of them.
 | Field | Holds |
 |---|---|
 | `language`, `mode` | `en` or `zh`; `workbench`, `copilot` or `show` |
-| `fit` | the open fit: `id`, `name`, `ship`, `notes`, `eft`, `selected` (the module the user clicked) |
-| `series_open`, `series`, `fits` | the open series; the library, at most 300 fits |
+| `fit` | the open fit: `id`, `name`, `ship`, `folder`, `notes`, `warning`; `variant` (`null`: the main), `variant_name`, `variant_notes`, `variants[]` (`id`, `name`); `eft` of what is open, `selected` (the module the user clicked) |
+| `folder_open` | the collection or set whose page is open |
+| `collections[]` | `folder`, `name`, `notes` and `sets[]` with the same fields |
+| `fits[]` | `id`, `name`, `ship`, `folder`, `variants[]`; at most 300 |
 | `copilot` | the running session, below; `null` without one |
 | `problem` | `{"call", "text"}`: the write with this `id` could not be used |
 
@@ -77,6 +80,6 @@ Items are type ids. Without `count` a change applies to all of them.
 | `failed[]` | steps that did not work: `step`, counted from 1, and `problems`. The other changes of the step apply |
 | `showing`, `playing` | the version on the screen; whether steps are still being played |
 | `messages[]` | what the user wrote to the agent, all of the session |
-| `done` | `null`, or what the user decided: `what` is `kept` (with `option`), `original`, `saved` (all versions went into the series of the fit) or `taken` (the user goes on alone, from `option`) |
+| `done` | `null`, or what the user decided: `what` is `kept` (with `option`), `original`, `saved` (all versions became variants of the fit) or `taken` (the user goes on alone, from `option`) |
 
 When the user has decided, the program removes `copilot.json`. Start another session for more.

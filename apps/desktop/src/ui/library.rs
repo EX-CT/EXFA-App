@@ -1,16 +1,30 @@
-//! The library at the far left: series, fits and fleets; and everything that comes in or goes out.
-use super::*;
-use crate::series;
-use exfa_format::{Characters, GroupSide, PackageRootKind};
+//! The library at the far left: collections, sets, fits with their variants, and fleets; and everything that comes in or goes out.
+use super::{place::{all_places, is_set}, *};
+use exfa_format::{list_collections, Characters, GroupSide, PackageRootKind, Place};
 use gpui_kit::component::{input::Input, menu::{ContextMenuExt, DropdownMenu}, scroll::ScrollableElement};
 
 pub enum Row {
-    /// Above the series and above the fits that are in none.
-    Title { series: bool, count: usize },
-    Series { id: String, name: SharedString, open: bool, count: usize },
-    Folder { path: String, open: bool, count: usize },
-    /// `depth` counts from the starting point of its series.
-    Fit { id: String, name: SharedString, ship: u64, depth: usize, series: Option<String> },
+    /// Above the collections and above the fits that are in none.
+    Title { sorted: bool, count: usize },
+    /// A collection, or a set in it.
+    Place { folder: String, name: SharedString, open: bool, count: usize },
+    /// `open` says whether its variants are listed below; None when it has none.
+    Fit { id: String, name: SharedString, ship: u64, depth: usize, open: Option<bool> },
+    Variant { key: Key, name: SharedString, depth: usize },
+}
+
+/// What the mouse carries through the library.
+#[derive(Clone, Debug)]
+enum Dragged {
+    Fit(String),
+    Place(String),
+}
+
+struct Carried(SharedString);
+impl Render for Carried {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().px(px(8.)).py(px(3.)).rounded(px(3.)).bg(colors::panel2()).border_1().border_color(colors::accent()).text_xs().text_color(colors::fg()).child(self.0.clone())
+    }
 }
 
 /// Every row of the list is equally high.
@@ -21,48 +35,46 @@ impl Main {
         let library = &self.store.library;
         let text = self.fit_search.read(cx).value().trim().to_lowercase();
         let has = |own: &str| own.to_lowercase().contains(&text);
-        let found = |fit: &exfa_format::FitDocument| {
+        let found = |fit: &FitDocument| {
             let ship = fit.fit.ship.type_id;
-            text.is_empty() || has(&fit.name) || has(&catalog::name(ship)) || has(catalog::english_name(ship)) || fit.tags.iter().flatten().any(|tag| has(tag))
+            text.is_empty() || has(&fit.name) || has(levels::fit_name(fit)) || has(&catalog::name(ship)) || has(catalog::english_name(ship)) || fit.tags.iter().flatten().any(|tag| has(tag))
+                || fit.variants.iter().any(|variant| has(&variant.name) || has(levels::part_name(fit, Some(&variant.id))))
         };
-        self.fits.clear();
-        let mut all: Vec<_> = library.series.values().collect();
-        all.sort_by_cached_key(|series| (series.name.clone(), series.id.clone()));
-        self.fits.push(Row::Title { series: true, count: all.len() });
-        let mut placed = HashSet::new();
-        for own in all {
-            let nodes = series::tree(library, own);
-            placed.extend(nodes.iter().map(|node| node.fit.clone()));
-            let named = has(&own.name) || own.notes.as_deref().is_some_and(has) || own.tags.iter().flatten().any(|tag| has(tag));
-            let count = nodes.len();
-            let nodes: Vec<_> = nodes.into_iter().filter(|node| named || found(&library.fits[&node.fit])).collect();
-            if !named && nodes.is_empty() {
-                continue;
-            }
-            let open = !text.is_empty() || !self.folders_closed.contains(&own.id);
-            self.fits.push(Row::Series { id: own.id.clone(), name: own.name.clone().into(), open, count });
+        let mut rows = Vec::new();
+        let list = |ids: &[String], all: bool, depth: usize, rows: &mut Vec<Row>| for fit in ids.iter().map(|id| &library.fits[id]).filter(|fit| all || found(fit)) {
+            // The variants of the fit on screen are always there.
+            let open = self.variants_open.contains(&fit.id) || self.fit.as_ref() == Some(&fit.id) && self.variant.is_some();
+            rows.push(Row::Fit { id: fit.id.clone(), name: levels::fit_name(fit).to_owned().into(), ship: fit.fit.ship.type_id, depth, open: (!fit.variants.is_empty()).then_some(open) });
             if open {
-                self.fits.extend(nodes.into_iter().map(|node| {
-                    let fit = &library.fits[&node.fit];
-                    Row::Fit { name: fit.name.clone().into(), ship: fit.fit.ship.type_id, id: node.fit, depth: node.depth + 1, series: Some(own.id.clone()) }
-                }));
+                rows.extend(fit.variants.iter().map(|variant| Row::Variant { key: Key::variant(&fit.id, &variant.id), name: levels::part_name(fit, Some(&variant.id)).to_owned().into(), depth: depth + 1 }));
+            }
+        };
+        let named = |place: &Place| !text.is_empty() && (has(levels::place_name(place)) || has(levels::place_notes(place)));
+        let is_open = |place: &Place| !text.is_empty() || !self.folders_closed.contains(&place.folder);
+        let row = |place: &Place, count: usize| Row::Place { folder: place.folder.clone(), name: levels::place_name(place).to_owned().into(), open: is_open(place), count };
+        let places = list_collections(library);
+        rows.push(Row::Title { sorted: true, count: places.collections.len() });
+        for own in &places.collections {
+            let all = named(&own.place);
+            let mut below = Vec::new();
+            for set in &own.sets {
+                let all = all || named(set);
+                let mut fits = Vec::new();
+                list(&set.fits, all, 2, &mut fits);
+                if text.is_empty() || all || !fits.is_empty() {
+                    below.push(row(set, set.fits.len()));
+                    if is_open(set) { below.extend(fits) }
+                }
+            }
+            list(&own.place.fits, all, 1, &mut below);
+            if text.is_empty() || all || !below.is_empty() {
+                rows.push(row(&own.place, own.place.fits.len() + own.sets.iter().map(|set| set.fits.len()).sum::<usize>()));
+                if is_open(&own.place) { rows.extend(below) }
             }
         }
-        // Fits without a folder last, below all the folders.
-        let mut fits: Vec<_> = library.fits.values().filter(|fit| !placed.contains(&fit.id) && found(fit)).collect();
-        self.fits.push(Row::Title { series: false, count: fits.len() });
-        let folder = |fit: &exfa_format::FitDocument| fit.folder.clone().unwrap_or_default();
-        fits.sort_by_cached_key(|fit| (folder(fit).is_empty(), folder(fit), fit.name.clone(), fit.id.clone()));
-        for fits in fits.chunk_by(|left, right| folder(left) == folder(right)) {
-            let path = folder(fits[0]);
-            let open = path.is_empty() || !text.is_empty() || !self.folders_closed.contains(&path);
-            if !path.is_empty() {
-                self.fits.push(Row::Folder { path, open, count: fits.len() });
-            }
-            if open {
-                self.fits.extend(fits.iter().map(|fit| Row::Fit { id: fit.id.clone(), name: fit.name.clone().into(), ship: fit.fit.ship.type_id, depth: 0, series: None }));
-            }
-        }
+        rows.push(Row::Title { sorted: false, count: places.fits.len() });
+        list(&places.fits, false, 0, &mut rows);
+        self.fits = rows;
     }
 
     /// The far left: everything in the folder and how it belongs together. Closed, it is a strip that opens it again.
@@ -95,94 +107,190 @@ impl Main {
 
     fn fit_row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
         let line = |label: SharedString| clickable(("fit", index), label).flex().items_center().w_full().h(px(ROW)).gap(px(6.)).px(px(5.)).hover(|style| style.bg(colors::hover()));
+        let main = cx.entity().downgrade();
         match row {
-            Row::Title { series, count } => h_flex().w_full().h(px(ROW)).px(px(6.)).items_end().pb(px(4.)).justify_between()
-                .child(div().text_color(colors::accent()).font_weight(FontWeight::SEMIBOLD).child(match (series, count) {
-                    (true, _) => tf!("Series ({count})", "系列 ({count})"),
-                    (false, _) => tf!("Not in a series ({count})", "不在系列里 ({count})"),
-                }))
-                .when(*series, |view| view.child(mini("new-series", t("+ New", "+ 新建")).on_click(cx.listener(|this, _, window, cx| this.new_series(window, cx))))).into_any_element(),
-            Row::Series { id, name, open, count } => {
-                let (own, folded) = (id.clone(), id.clone());
-                line(name.clone()).when(self.series.as_ref() == Some(id), |view| view.bg(colors::selected()))
-                    .child(clickable(("series-fold", index), if *open { t("Fold", "收起") } else { t("Unfold", "展开") }).w(px(14.)).flex_none().text_center().text_color(colors::muted()).child(if *open { "▾" } else { "▸" })
+            Row::Title { sorted, count } => {
+                let sorted = *sorted;
+                h_flex().id(("library-title", index)).w_full().h(px(ROW)).px(px(6.)).items_end().pb(px(4.)).justify_between()
+                    .child(div().text_color(colors::accent()).font_weight(FontWeight::SEMIBOLD).child(if sorted { tf!("Collections ({count})", "合集 ({count})") } else { tf!("Unsorted ({count})", "未归类 ({count})") }))
+                    .when(sorted, |view| view.child(mini("new-collection", t("+ New", "+ 新建")).on_click(cx.listener(|this, _, window, cx| this.new_place(None, window, cx)))))
+                    .when(!sorted, |view| view.drag_over::<Dragged>(|style, _, _, _| style.bg(colors::selected())).on_drop(cx.listener(|this, dragged: &Dragged, _, cx| if let Dragged::Fit(id) = dragged { this.file_fit(id, None, cx) })))
+                    .into_any_element()
+            }
+            Row::Place { folder, name, open, count } => {
+                let (own, folded, onto, set) = (folder.clone(), folder.clone(), folder.clone(), is_set(folder));
+                line(name.clone()).pl(px(if set { 17. } else { 5. })).when(self.place.as_ref() == Some(folder), |view| view.bg(colors::selected()))
+                    .child(clickable(("place-fold", index), if *open { t("Fold", "收起") } else { t("Unfold", "展开") }).w(px(14.)).flex_none().text_center().text_color(colors::muted()).child(if *open { "▾" } else { "▸" })
                         .on_click(cx.listener(move |this, _, _, cx| { cx.stop_propagation(); this.fold(&folded, cx); })))
-                    .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
+                    .child(div().flex_1().min_w_0().truncate().when(!set, |view| view.font_weight(FontWeight::SEMIBOLD)).child(name.clone()))
                     .child(div().text_size(px(10.)).text_color(colors::muted()).child(count.to_string()))
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_series(own.clone(), window, cx))).into_any_element()
-            }
-            Row::Folder { path, open, count } => {
-                let own = path.clone();
-                line(path.clone().into()).text_color(colors::muted()).child(if *open { "▾" } else { "▸" }).child(div().flex_1().min_w_0().truncate().child(path.clone()))
-                    .child(div().text_size(px(10.)).child(count.to_string())).on_click(cx.listener(move |this, _, _, cx| this.fold(&own, cx))).into_any_element()
-            }
-            Row::Fit { id, name, ship, depth, series } => {
-                let (own, main) = (id.clone(), cx.entity().downgrade());
-                let join = |key: &'static str, label: &'static str, side: GroupSide, cx: &mut Context<Self>| {
-                    let id = id.clone();
-                    mini((key, index), label).on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.add_ship(&id, side, window, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| this.show_place(own.clone(), window, cx)))
+                    .on_drag(Dragged::Place(folder.clone()), { let name = name.clone(); move |_, _, _, cx| { let name = name.clone(); cx.new(|_| Carried(name)) } })
+                    .drag_over::<Dragged>(|style, _, _, _| style.bg(colors::selected()))
+                    .on_drop(cx.listener(move |this, dragged: &Dragged, _, cx| match dragged {
+                        Dragged::Fit(id) => this.file_fit(id, Some(&onto), cx),
+                        Dragged::Place(from) => {
+                            // A set or collection goes into the collection it is dropped on, or the one that holds the set.
+                            let into = onto.split('/').next().unwrap_or_default();
+                            let own = from.rsplit('/').next().unwrap_or_default();
+                            if from != into && *from != onto { this.move_place(from, &format!("{into}/{own}"), cx) }
+                        }
                     }))
-                };
-                let (menu_id, inside) = (id.clone(), series.clone());
-                let mut all: Vec<_> = self.store.library.series.values().filter(|own| !series::has(own, id)).map(|own| (own.id.clone(), own.name.clone())).collect();
-                all.sort_by(|left, right| left.1.cmp(&right.1));
-                line(name.clone()).pl(px(5. + *depth as f32 * 12.)).when(self.series.is_none() && self.fit.as_ref() == Some(id), |view| view.bg(colors::selected())).child(picture(*ship, 22., cx))
+                    .context_menu(self.place_menu(folder.clone(), main)).into_any_element()
+            }
+            Row::Fit { id, name, ship, depth, open } => {
+                let (key, folded) = (Key::main(id.as_str()), id.clone());
+                line(name.clone()).pl(px(5. + *depth as f32 * 12.)).when(self.place.is_none() && self.key().as_ref() == Some(&key), |view| view.bg(colors::selected())).child(picture(*ship, 22., cx))
                     .child(v_flex().flex_1().min_w_0().child(div().line_height(px(16.)).truncate().child(name.clone()))
                         .child(div().text_size(px(10.)).line_height(px(13.)).text_color(colors::muted()).truncate().child(catalog::name(*ship))))
-                    .when(self.fleet.is_some() && self.dock_open && self.dock == Dock::Fleet && self.series.is_none(), |view| view
-                        .child(join("join-friendly", t("+ Us", "+我方"), GroupSide::Friendly, cx)).child(join("join-hostile", t("+ Them", "+对面"), GroupSide::Hostile, cx)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_fit(own.clone(), window, cx)))
-                    .context_menu(move |menu, window, cx| {
-                        let own = menu_id.clone();
-                        let menu = choice(menu, &main, t("New version in its series", "在系列里做一个新版本"), false, move |this, window, cx| this.new_version(&own, window, cx));
-                        let own = menu_id.clone();
-                        let menu = choice(menu, &main, t("Duplicate", "复制一份"), false, move |this, window, cx| if let Some(id) = this.store.copy_fit(&own) {
-                            this.open_fit(id, window, cx);
-                            this.changed(cx);
-                        });
-                        let own = menu_id.clone();
-                        let menu = choice(menu, &main, t("Add to comparison", "加进对比"), false, move |this, _, cx| this.compare_with(own.clone(), cx)).separator();
-                        let (own, all, target) = (menu_id.clone(), all.clone(), main.clone());
-                        let menu = menu.submenu(t("Add to series", "加进系列"), window, cx, move |menu, _, _| {
-                            let fit = own.clone();
-                            let menu = choice(menu.scrollable(true).max_h(px(420.)), &target, t("New series", "新系列"), false, move |this, window, cx| {
-                                let name = this.store.library.fits.get(&fit).map(|fit| fit.name.clone());
-                                let mut series = exfa_format::new_series(name.as_deref(), None);
-                                series::add(&mut series, &fit, None);
-                                let id = series.id.clone();
-                                this.store.put_series(series);
-                                this.open_series(id, window, cx);
-                                this.changed(cx);
-                            });
-                            all.iter().fold(menu, |menu, (id, name)| {
-                                let (id, fit) = (id.clone(), own.clone());
-                                choice(menu, &target, name.clone(), false, move |this, _, cx| {
-                                    this.store.edit_series(&id, |series| series::add(series, &fit, None));
-                                    this.changed(cx);
-                                })
-                            })
-                        });
-                        let menu = match inside.clone() {
-                            Some(series) => {
-                                let own = menu_id.clone();
-                                choice(menu, &main, t("Take out of the series", "移出系列（配置还在）"), false, move |this, _, cx| {
-                                    this.store.edit_series(&series, |series| series::remove(series, &own));
-                                    this.changed(cx);
-                                })
-                            }
-                            None => menu,
-                        };
-                        let own = menu_id.clone();
-                        choice(menu.separator(), &main, t("Delete (can be undone)", "删除（可以撤销）"), false, move |this, _, cx| {
-                            this.store.remove_fit(&own);
-                            this.tell(t("Deleted. Undo brings it back", "已删除，可以撤销"), false, cx);
-                            this.changed(cx);
-                        })
-                    }).into_any_element()
+                    .children(self.join_buttons(index, &key, cx))
+                    .children(open.map(|open| mini(("variants-fold", index), if open { "▾" } else { "▸" }).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if !this.variants_open.remove(&folded) { this.variants_open.insert(folded.clone()); }
+                        this.list_fits(cx);
+                        cx.notify();
+                    }))))
+                    .on_drag(Dragged::Fit(id.clone()), { let name = name.clone(); move |_, _, _, cx| { let name = name.clone(); cx.new(|_| Carried(name)) } })
+                    .on_click({ let key = key.clone(); cx.listener(move |this, _, window, cx| this.open(key.clone(), window, cx)) })
+                    .context_menu(self.fit_menu(key, main)).into_any_element()
+            }
+            Row::Variant { key, name, depth } => {
+                let own = key.clone();
+                line(name.clone()).pl(px(9. + *depth as f32 * 12.)).when(self.place.is_none() && self.key().as_ref() == Some(key), |view| view.bg(colors::selected()))
+                    .child(div().flex_none().text_color(colors::dim()).child("└")).child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .children(self.join_buttons(index, key, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open(own.clone(), window, cx)))
+                    .context_menu(self.fit_menu(key.clone(), main)).into_any_element()
             }
         }
+    }
+
+    /// While a fleet is open: puts a fit on one of its sides.
+    fn join_buttons(&self, index: usize, key: &Key, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.fleet.is_none() || !self.dock_open || self.dock != Dock::Fleet || self.place.is_some() {
+            return Vec::new();
+        }
+        [("join-friendly", t("+ Us", "+我方"), GroupSide::Friendly), ("join-hostile", t("+ Them", "+对面"), GroupSide::Hostile)].into_iter().map(|(name, label, side)| {
+            let key = key.clone();
+            mini((name, index), label).on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.add_ship(&key, side, window, cx);
+            })).into_any_element()
+        }).collect()
+    }
+
+    /// The menu of a collection or set.
+    fn place_menu(&self, folder: String, main: WeakEntity<Main>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let set = is_set(&folder);
+        // A set goes into another collection; a collection without sets can become one.
+        let places = list_collections(&self.store.library).collections;
+        let whole = set || places.iter().any(|own| own.place.folder == folder && own.sets.is_empty());
+        let home = folder.split('/').next().unwrap_or_default().to_owned();
+        let targets: Vec<_> = places.iter().filter(|own| whole && own.place.folder != home).map(|own| (own.place.folder.clone(), levels::place_name(&own.place).to_owned())).collect();
+        move |menu, window, cx| {
+            let with = |menu: PopupMenu, label: &'static str, run: fn(&mut Main, &str, &mut Window, &mut Context<Main>)| {
+                let folder = folder.clone();
+                choice(menu, &main, label, false, move |this, window, cx| run(this, &folder, window, cx))
+            };
+            let menu = if set { menu } else { with(menu, t("New set in it", "在里面新建一个组"), |this, folder, window, cx| this.new_place(Some(folder), window, cx)) };
+            let menu = with(menu, t("New fit in it", "在里面新建一个配置"), |this, folder, window, cx| { this.close_place(cx); this.new_in = Some(folder.to_owned()); this.look_for_hull(window, cx); });
+            let menu = with(menu, t("Name and notes", "改名字和备注"), |this, folder, window, cx| { this.show_place(folder.to_owned(), window, cx); this.line(What::PlaceName).focus_handle(cx).focus(window, cx); }).separator();
+            let menu = if targets.is_empty() { menu } else {
+                let (targets, main, folder) = (targets.clone(), main.clone(), folder.clone());
+                menu.submenu(t("Move into", "移进"), window, cx, move |menu, _, _| targets.iter().fold(menu.scrollable(true).max_h(px(420.)), |menu, (to, name)| {
+                    let (folder, to) = (folder.clone(), format!("{to}/{}", folder.rsplit('/').next().unwrap_or_default()));
+                    choice(menu, &main, name.clone(), false, move |this, _, cx| this.move_place(&folder, &to, cx))
+                }))
+            };
+            let menu = if !set { menu } else {
+                let own = folder.rsplit('/').next().unwrap_or_default().to_owned();
+                let folder = folder.clone();
+                choice(menu, &main, t("Make it a collection", "提成一个合集"), false, move |this, _, cx| this.move_place(&folder, &own, cx))
+            };
+            let menu = with(menu, t("Share as one file…", "打包分享…"), |this, folder, window, cx| this.share(PackageRootKind::Folder, folder, Characters::None, window, cx)).separator();
+            let menu = with(menu, t("Dissolve, keep the fits", "解散，配置留下"), |this, folder, _, cx| this.dissolve_place(folder, cx));
+            with(menu, t("Delete with all its fits (can be undone)", "连同里面的配置一起删除（可以撤销）"), |this, folder, _, cx| this.remove_place(folder, cx))
+        }
+    }
+
+    /// The menu of a fit or of one of its variants.
+    pub(super) fn fit_menu(&self, key: Key, main: WeakEntity<Main>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let places = all_places(&self.store.library);
+        let folder = self.store.library.fits.get(&key.fit).and_then(|fit| fit.folder.clone()).filter(|folder| !folder.is_empty());
+        let several = self.store.library.fits.get(&key.fit).is_some_and(|fit| !fit.variants.is_empty());
+        move |menu, window, cx| {
+            let with = |menu: PopupMenu, label: &'static str, run: fn(&mut Main, &Key, &mut Window, &mut Context<Main>)| {
+                let key = key.clone();
+                choice(menu, &main, label, false, move |this, window, cx| run(this, &key, window, cx))
+            };
+            let menu = with(menu, t("New variant from it", "从它做一个变体"), |this, key, window, cx| this.new_variant(key, window, cx));
+            let menu = with(menu, if key.variant.is_some() { t("Copy as a fit of its own", "复制成单独的配置") } else { t("Duplicate", "复制一份") }, |this, key, window, cx| this.copy(key, window, cx));
+            let menu = with(menu, t("Name and notes", "改名字和备注"), |this, key, window, cx| {
+                this.open(key.clone(), window, cx);
+                this.show_about(cx);
+                let field = if key.variant.is_some() { What::PartName } else { What::FitName };
+                this.line(field).focus_handle(cx).focus(window, cx);
+            });
+            let menu = with(menu, t("Add to comparison", "加进对比"), |this, key, _, cx| this.compare_with([key.clone()], cx));
+            let menu = if several && key.variant.is_none() {
+                with(menu, t("Compare all its variants", "对比它的所有变体"), |this, key, window, cx| this.compare_variants(&key.fit, window, cx))
+            } else { menu }.separator();
+            if key.variant.is_some() {
+                return with(menu, t("Delete this variant (can be undone)", "删除这个变体（可以撤销）"), |this, key, window, cx| this.remove_variant(key, window, cx));
+            }
+            let (places, target, id, now) = (places.clone(), main.clone(), key.fit.clone(), folder.clone());
+            let menu = menu.submenu(t("Move to", "移到"), window, cx, move |menu, _, _| places.iter().fold(menu.scrollable(true).max_h(px(420.)), |menu, (folder, name)| {
+                let (id, to) = (id.clone(), folder.clone());
+                choice(menu, &target, name.clone(), *folder == now, move |this, _, cx| this.file_fit(&id, to.as_deref(), cx))
+            })).separator();
+            with(menu, t("Delete (can be undone)", "删除（可以撤销）"), |this, key, _, cx| {
+                this.store.remove_fit(&key.fit);
+                this.tell(t("Deleted. Undo brings it back", "已删除，可以撤销"), false, cx);
+                this.changed(cx);
+            })
+        }
+    }
+
+    fn copy(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_names(cx);
+        if let Some(id) = self.store.copy_fit(key) {
+            self.open_fit(id, window, cx);
+            self.changed(cx);
+        }
+    }
+
+    /// Copies the main or a variant inside its fit and opens it, ready to get a name.
+    pub(super) fn new_variant(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_names(cx);
+        if let Some(key) = self.store.new_variant(key) {
+            self.variants_open.insert(key.fit.clone());
+            self.open(key, window, cx);
+            self.show_about(cx);
+            self.tell(t("A new variant. Change it; the one it came from stays as it is", "新变体；随便改，原来那个不会动"), false, cx);
+            self.changed(cx);
+            self.line(What::PartName).focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    pub(super) fn remove_variant(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_names(cx);
+        self.store.remove_variant(key);
+        if self.key().as_ref() == Some(key) {
+            self.open_fit(key.fit.clone(), window, cx);
+        }
+        self.tell(t("The variant is gone. Undo brings it back", "变体删掉了，可以撤销"), false, cx);
+        self.changed(cx);
+    }
+
+    /// Main and variants next to each other, below the fit.
+    pub(super) fn compare_variants(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(keys) = self.store.library.fits.get(id).map(levels::keys) else { return };
+        if self.fit.as_deref() != Some(id) || self.place.is_some() {
+            self.open_fit(id.to_owned(), window, cx);
+        }
+        self.compared.clear();
+        self.dock = Dock::Fits;
+        self.compare_with(keys, cx);
     }
 
     fn fleet_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -197,7 +305,7 @@ impl Main {
                 clickable(("fleet", index), group.name.clone()).flex().items_center().w_full().h(px(22.)).gap(px(6.)).px(px(6.)).hover(|style| style.bg(colors::hover()))
                     .when(self.fleet.as_ref() == Some(&id), |row| row.bg(colors::selected()))
                     .child(div().flex_1().min_w_0().truncate().child(group.name.clone())).child(muted(tf!("{} groups", "{} 组船", group.actors.len())))
-                    .on_click(cx.listener(move |this, _, window, cx| { this.series = None; this.open_fleet(id.clone(), window, cx) }))
+                    .on_click(cx.listener(move |this, _, window, cx| { this.place = None; this.open_fleet(id.clone(), window, cx) }))
             })))
     }
 
@@ -245,7 +353,11 @@ impl Main {
             }
         }
         if let Some((kind, id)) = last.pop() {
-            if kind == PackageRootKind::Group { self.open_fleet(id, window, cx) } else { self.open_fit(id, window, cx) }
+            match kind {
+                PackageRootKind::Group => { self.place = None; self.open_fleet(id, window, cx) }
+                PackageRootKind::Folder => self.show_place(id, window, cx),
+                PackageRootKind::Fit => self.open_fit(id, window, cx),
+            }
             self.changed(cx);
         }
         self.tell(messages.join(t("; ", "；")), bad, cx);
@@ -274,16 +386,19 @@ impl Main {
     }
 
     /// Copy, share and delete, for the open fit or fleet.
+    /// A copy that leaves the library is always of the whole fit; the text for the game is of what is on screen.
     pub(super) fn share_buttons(&self, kind: PackageRootKind, id: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let main = cx.entity().downgrade();
         let own = id.to_owned();
         let is_fit = kind == PackageRootKind::Fit;
-        let (copied, deleted) = (id.to_owned(), id.to_owned());
+        let deleted = id.to_owned();
+        let shown = self.key().unwrap_or_default();
+        let copied = shown.clone();
         h_flex().gap_1().flex_none()
             .child(Button::new(if is_fit { "share" } else { "share-fleet" }).xsmall().outline().dropdown_caret(true).label(t("Share", "分享")).dropdown_menu(move |menu, _, _| {
                 let menu = if is_fit {
-                    let id = own.clone();
-                    choice(menu, &main, t("Copy as EFT text (works in the game)", "复制成 EFT 文字（游戏里能用）"), false, move |this, _, cx| match model::eft_text(&this.store.library, &id) {
+                    let key = shown.clone();
+                    choice(menu, &main, t("Copy as EFT text (works in the game)", "复制成 EFT 文字（游戏里能用）"), false, move |this, _, cx| match model::eft_text(&this.store.library, &key) {
                         Ok(text) => { cx.write_to_clipboard(ClipboardItem::new_string(text)); this.tell(t("Copied", "已复制"), false, cx); }
                         Err(problem) => this.tell(problem, true, cx),
                     })
@@ -294,10 +409,7 @@ impl Main {
                 choice(menu, &main, t("Save as a package file with my skill levels…", "存成配置包文件，带上我的技能等级…"), false, move |this, window, cx| this.share(kind_too.clone(), &with_skills, Characters::Skills, window, cx))
             }))
             .when(is_fit, |view| view.child(mini("copy", t("Duplicate", "复制"))
-                .on_click(cx.listener(move |this, _, window, cx| if let Some(id) = this.store.copy_fit(&copied) {
-                    this.open_fit(id, window, cx);
-                    this.changed(cx);
-                }))))
+                .on_click(cx.listener(move |this, _, window, cx| this.copy(&copied, window, cx)))))
             .child(mini(if is_fit { "delete" } else { "delete-fleet" }, t("Delete", "删除")).on_click(cx.listener(move |this, _, _, cx| {
                 if is_fit { this.store.remove_fit(&deleted) } else { this.store.remove_group(&deleted) }
                 this.tell(t("Deleted. Undo brings it back", "已删除，可以撤销"), false, cx);
@@ -305,13 +417,18 @@ impl Main {
             })))
     }
 
-    fn share(&mut self, kind: PackageRootKind, id: &str, characters: Characters, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn share(&mut self, kind: PackageRootKind, id: &str, characters: Characters, window: &mut Window, cx: &mut Context<Self>) {
         self.take_names(cx);
         let package = match exfa_format::share_package(&self.store.library, kind.clone(), id, characters) {
             Ok(package) => package,
+            Err(_) if kind == PackageRootKind::Folder => return self.tell(t("There is nothing in here to share yet", "里面还没有东西可以分享"), true, cx),
             Err(error) => return self.tell(error.message, true, cx),
         };
-        let name = if kind == PackageRootKind::Group { self.group_name() } else { self.fit_name() };
+        let name = match kind {
+            PackageRootKind::Group => self.group_name(),
+            PackageRootKind::Folder => levels::place(&self.store.library, id).map(|place| levels::place_name(&place).to_owned()),
+            PackageRootKind::Fit => self.store.library.fits.get(id).map(|fit| levels::fit_name(fit).to_owned()),
+        };
         let name: String = name.unwrap_or_default().chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
         let answer = cx.prompt_for_new_path(&dirs::download_dir().unwrap_or_default(), Some(&format!("{name}.exfa.json")));
         cx.spawn_in(window, async move |this, cx| {

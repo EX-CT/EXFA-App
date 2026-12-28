@@ -11,15 +11,21 @@ It has three modes, switched in the top left corner:
   history of the fit.
 * **Co-pilot** is the workbench with an agent in the place of the market. What the agent does is played on the fit: a cursor, the old module
   struck through, the new one lit up, every number with its difference. It works on drafts; the user picks a version, keeps the original,
-  saves all of them to a series or takes over ([docs/copilot.md](docs/copilot.md)).
+  saves all of them as variants or takes over ([docs/copilot.md](docs/copilot.md)).
 * **Show** is for agents: a large, calm page with text, fits, comparisons, graphs and fleet fights that an agent puts there, through
   the tool `show` of the [MCP server](../../packages/mcp) or by writing a file ([docs/show.md](docs/show.md)). The numbers are always
   calculated by the program itself.
 
-At the far left, in the first two modes, is the library: series of fits, folders and fleets. A series has a description, says which fit was
-made from which and what it beats, loses to or supports; its page shows what each version changed and all of them side by side
-([series.md](https://github.com/EX-CT/EXFA-Format/blob/main/docs/series.md)).
+At the far left, in the first two modes, is the library, by the levels in
+[levels.md](https://github.com/EX-CT/EXFA-Format/blob/main/docs/levels.md): **collections**, **sets** in them, and **fits**. A fit has a main
+and **variants**; each has **versions** kept by hand and a history kept by the program. Every level has notes.
 
+* Fits, sets and collections are moved by their menu, or several fits at once. A collection or a set has a page with its description and its
+  fits side by side, and is shared as one file.
+* Above the fit are its main and variants, its warning and its notes. The tab for notes also holds its relations: what it beats, loses to,
+  supports or replaces.
+* **Alternatives** belong to one place in the fit: other items that will do there, each with a reason (cheaper, lower skills, better …).
+  Click the mark at a module to switch, or switch all of them by reason.
 * The library is a folder of `.exfa.json` files, by the rules in
   [library-folder.md](https://github.com/EX-CT/EXFA-Format/blob/main/docs/library-folder.md). Other programs can read and write it at the
   same time; when both change a fit, both versions stay.
@@ -53,7 +59,8 @@ cargo run --release
 | `src/stats.rs`, `src/fleet.rs` | engine calls and their results |
 | `src/compare.rs` | what-if versions, the metrics compared, graphs |
 | `src/diff.rs`, `src/versions.rs` | what differs between two fits; the versions in the history of a fit |
-| `src/series.rs` | series and relations between fits |
+| `src/levels.rs` | collections, sets, main and variants, relations, texts in both languages |
+| `src/alternatives.rs` | alternatives at a place of the fit |
 | `src/show.rs` | pages of an agent |
 | `src/copilot.rs` | steps of an agent, the drafts they make, and the two files |
 | `src/lang.rs` | English and Chinese: `t(en, zh)` and `tf!` |

@@ -1,5 +1,5 @@
 //! The show: one page of an agent, large and calm. Text and fits are the agent's, the numbers are the engine's.
-use super::{dock::comparison, fit::racks, fleet::{label, label_of, outcome, side_color, side_name}, results::{capacitor, layers}, *};
+use super::{dock::{comparison, Head}, fit::racks, fleet::{label, label_of, outcome, side_color, side_name}, results::{capacitor, layers}, *};
 use crate::{compare, show::{self, Block, Page, Results}};
 use exfa_format::{FitDocument, Group, GroupSide, ModState};
 use gpui_kit::component::{scroll::ScrollableElement, text::TextView};
@@ -74,9 +74,10 @@ impl Main {
             Block::Fit { fit, text } => self.shown_fit(shown, index, fit, text, cx),
             Block::Compare { fits, metrics, best, text } => {
                 let results: Vec<_> = fits.iter().map(|id| shown.fit(id)).collect();
+                let heads: Vec<_> = fits.iter().map(|id| Head { recommended: best.as_ref() == Some(id), ..Head::of(&page.library, &Key::main(id)) }).collect();
                 let metrics: Vec<_> = metrics.iter().filter_map(|key| compare::metric(key)).collect();
                 card().children(said(("said", index), text))
-                    .child(div().id(("comparison", index)).w_full().overflow_x_scrollbar().text_size(px(14.)).child(comparison(&page.library, fits, &results, &metrics, best.as_ref(), true, cx)))
+                    .child(div().id(("comparison", index)).w_full().overflow_x_scrollbar().text_size(px(14.)).child(comparison(&heads, &results, &metrics, true, cx)))
                     .child(h_flex().w_full().flex_wrap().gap(px(8.)).children(fits.iter().enumerate().filter_map(|(at, id)| {
                         let fit = page.library.fits.get(id)?;
                         Some(self.take_button(("open-compared", index * 100 + at), tf!("Open {} in the workbench", "在工作台打开 {}", fit.name), fit, cx))
@@ -127,7 +128,7 @@ impl Main {
                 .child(h_flex().gap(px(8.)).mt(px(6.)).child(self.take_button(("open-shown", index), t("Open in the workbench", "在工作台打开").to_owned(), fit, cx))
                     .child(clickable(("copy-shown", index), t("Copy EFT text", "复制 EFT 文字")).px(px(12.)).py(px(4.)).rounded(px(4.)).border_1().border_color(colors::line2()).bg(colors::panel2())
                         .hover(|style| style.border_color(colors::accent())).text_size(px(13.)).child(t("Copy EFT text", "复制 EFT 文字")).on_click(cx.listener(move |this, _, _, cx| {
-                            let text = this.page.as_ref().map(|shown| model::eft_text(&shown.page.library, &own.id));
+                            let text = this.page.as_ref().map(|shown| model::eft_text(&shown.page.library, &Key::main(&own.id)));
                             match text {
                                 Some(Ok(text)) => { cx.write_to_clipboard(ClipboardItem::new_string(text)); this.tell(t("Copied", "已复制"), false, cx); }
                                 Some(Err(problem)) => this.tell(problem, true, cx),

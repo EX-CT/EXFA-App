@@ -1,4 +1,6 @@
 //! The window. State changes go through the store; everything on screen is drawn from it.
+mod about;
+mod alternatives;
 pub mod colors;
 pub mod copilot;
 mod dock;
@@ -9,18 +11,19 @@ mod ime;
 mod library;
 mod market;
 mod parts;
+mod place;
 mod results;
-mod series;
 mod show;
 
-use crate::{catalog::{self, MarketRow}, compare::{Graph, Question, Scenario}, fleet::FleetResult, lang::{self, t, Lang}, model::{self, How, Picked}, settings, stats, store::Store, tf, versions::Version};
+use crate::{catalog::{self, MarketRow}, compare::{Graph, Question, Scenario}, fleet::FleetResult, lang::{self, t, Lang}, levels::{self, Key, Text}, model::{self, How, Picked}, settings, stats, store::Store, tf, versions::Version};
 use gpui_kit::component::{
     button::{Button, ButtonVariants}, input::{InputEvent, InputState, TextareaState}, menu::{PopupMenu, PopupMenuItem}, resizable::{resizable_panel, v_resizable}, *,
 };
 use gpui_kit::{prelude::FluentBuilder, *};
 use parts::*;
 use serde_json::Value;
-use std::{collections::{HashMap, HashSet}, path::PathBuf, rc::Rc, time::Duration};
+use std::{borrow::Cow, collections::{HashMap, HashSet}, path::PathBuf, rc::Rc, time::Duration};
+use exfa_format::FitDocument;
 
 /// First asks where the library is, then shows it.
 pub struct Shell {
@@ -111,12 +114,73 @@ mod texts {
     use super::t;
     pub fn fit_search() -> &'static str { t("Search name, ship or tag", "搜索名字、舰船或标签") }
     pub fn item_search() -> &'static str { t("Search items (English / 中文 / slang)", "搜索物品（中文 / English / 简称）") }
-    pub fn name() -> &'static str { t("Name", "名字") }
-    pub fn fleet_name() -> &'static str { t("Fleet name", "舰队名字") }
-    pub fn series_name() -> &'static str { t("Series name", "系列名字") }
-    pub fn series_notes() -> &'static str { t("What is this series for? How is it flown, and against whom?", "这个系列是做什么用的？怎么飞，打谁？") }
     pub fn note() -> &'static str { t("Note", "备注") }
     pub fn say() -> &'static str { t("Tell the agent something", "跟 agent 说一句") }
+}
+
+/// The texts of the user that have a field of their own. They are about what is open: a fit, its main or variant, a fleet, a collection or set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    FitName,
+    FitNotes,
+    FitWarning,
+    PartName,
+    PartNotes,
+    PartWarning,
+    FleetName,
+    PlaceName,
+    PlaceNotes,
+}
+
+impl What {
+    const ALL: [What; 9] = [What::FitName, What::FitNotes, What::FitWarning, What::PartName, What::PartNotes, What::PartWarning, What::FleetName, What::PlaceName, What::PlaceNotes];
+
+    /// What the empty field says.
+    fn hint(self) -> &'static str {
+        match self {
+            What::FitName | What::PlaceName => t("Name", "名字"),
+            What::FleetName => t("Fleet name", "舰队名字"),
+            What::PartName => t("Name of the main or variant", "主体或变体的名字"),
+            What::FitNotes => t("What is this fit for? How is it flown?", "这个配置做什么用？怎么飞？"),
+            What::PartNotes => t("What is different about this one, and when to take it?", "这一个有什么不同？什么时候用？"),
+            What::FitWarning | What::PartWarning => t("Warning: what must not go wrong", "注意事项：什么一定不能忘"),
+            What::PlaceNotes => t("What belongs in here, and what is it used for?", "这里面放什么，用来干什么？"),
+        }
+    }
+    fn is_long(self) -> bool {
+        matches!(self, What::FitNotes | What::PartNotes | What::PlaceNotes)
+    }
+}
+
+enum Field {
+    Line(Entity<InputState>),
+    Long(Entity<TextareaState>),
+}
+
+/// A field, and what it was filled with, to tell the user's typing from a text changed elsewhere.
+struct Written {
+    what: What,
+    field: Field,
+    shown: String,
+}
+
+impl Written {
+    fn typed(&self, cx: &App) -> String {
+        match &self.field { Field::Line(line) => line.read(cx).value().trim().to_owned(), Field::Long(long) => long.read(cx).value().trim().to_owned() }
+    }
+    fn show(&mut self, text: String, window: &mut Window, cx: &mut App) {
+        match &self.field {
+            Field::Line(line) => line.update(cx, |input, cx| if input.value() != text.as_str() { input.set_value(text.clone(), window, cx) }),
+            Field::Long(long) => long.update(cx, |input, cx| if input.value() != text.as_str() { input.set_value(text.clone(), window, cx) }),
+        }
+        self.shown = text;
+    }
+    fn say(&self, window: &mut Window, cx: &mut App) {
+        match &self.field {
+            Field::Line(line) => line.update(cx, |input, cx| input.set_placeholder(self.what.hint(), window, cx)),
+            Field::Long(long) => long.update(cx, |input, cx| input.set_placeholder(self.what.hint(), window, cx)),
+        }
+    }
 }
 
 /// The workbench is for the user, with everything on one page; in co-pilot an agent works on a draft of the fit and the user decides;
@@ -133,6 +197,8 @@ pub enum Mode {
 pub enum Side {
     Market,
     Records,
+    /// Notes, variants, alternatives and relations of the open fit.
+    About,
 }
 
 /// What is below the fit.
@@ -158,9 +224,13 @@ pub struct Main {
     dock_open: bool,
     /// The fit in the middle and the fleet below it, by id.
     pub fit: Option<String>,
+    /// The variant on screen; None is the main.
+    pub variant: Option<String>,
     pub fleet: Option<String>,
-    /// The series whose page is open, instead of the fit.
-    pub series: Option<String>,
+    /// The collection or set whose page is open instead of the fit, by its folder.
+    pub place: Option<String>,
+    /// Where the next new fit goes.
+    new_in: Option<String>,
     /// The chosen row of the fit, and the market item being looked at.
     pub picked: Option<Picked>,
     pub preview: Option<u64>,
@@ -171,20 +241,15 @@ pub struct Main {
     /// Open or closed by the user; otherwise it depends on the window.
     library_open: Option<bool>,
     folders_closed: HashSet<String>,
+    /// Fits whose variants are listed below them.
+    variants_open: HashSet<String>,
     fit_search: Entity<InputState>,
     item_search: Entity<InputState>,
-    name: Entity<InputState>,
-    fleet_name: Entity<InputState>,
-    /// What the name fields were filled with, to tell the user's typing from a name changed elsewhere.
-    shown_name: String,
-    shown_fleet_name: String,
-    series_name: Entity<InputState>,
-    series_notes: Entity<TextareaState>,
-    shown_series: (String, String),
+    written: Vec<Written>,
     /// One field for all notes: it is where the note being written is.
     note: Entity<InputState>,
-    noting: Option<series::Noting>,
-    series_results: HashMap<String, Result<Value, String>>,
+    noting: Option<about::Noting>,
+    place_results: HashMap<String, Result<Value, String>>,
     pub versions: Vec<Version>,
     ticked: Vec<usize>,
     pub pilot: copilot::Pilot,
@@ -199,8 +264,8 @@ pub struct Main {
     question: Question,
     pub scenarios: Vec<Scenario>,
     /// Fits next to the open one in the comparison and the graph.
-    compared: Vec<String>,
-    compared_results: HashMap<String, Result<Value, String>>,
+    compared: Vec<Key>,
+    compared_results: HashMap<Key, Result<Value, String>>,
     graph: Graph,
     lines: Lines,
     pub page: Option<show::Shown>,
@@ -216,7 +281,7 @@ pub struct Main {
     calculation: Task<()>,
     dock_calculation: Task<()>,
     page_calculation: Task<()>,
-    series_calculation: Task<()>,
+    place_calculation: Task<()>,
     copilot_calculation: Task<()>,
     play_timer: Task<()>,
     save_timer: Task<()>,
@@ -229,21 +294,24 @@ impl Main {
         let field = |text: &'static str, window: &mut Window, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).placeholder(text));
         let fit_search = field(texts::fit_search(), window, cx);
         let item_search = field(texts::item_search(), window, cx);
-        let name = field(texts::name(), window, cx);
-        let fleet_name = field(texts::fleet_name(), window, cx);
-        let series_name = field(texts::series_name(), window, cx);
-        let series_notes = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(texts::series_notes()));
         let note = field(texts::note(), window, cx);
         let say = field(texts::say(), window, cx);
-        let subscriptions = vec![
-            cx.subscribe_in(&series_name, window, |this, _, event: &InputEvent, window, cx| if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+        let written: Vec<_> = What::ALL.into_iter().map(|what| Written {
+            what, shown: String::new(), field: if what.is_long() {
+                Field::Long(cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(what.hint())))
+            } else { Field::Line(field(what.hint(), window, cx)) },
+        }).collect();
+        let mut subscriptions: Vec<_> = written.iter().map(|own| match &own.field {
+            Field::Line(line) => cx.subscribe_in(line, window, |this, _, event: &InputEvent, window, cx| if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                 ime::cancel_composition(window);
                 this.take_names(cx);
             }),
-            cx.subscribe_in(&series_notes, window, |this, _, event: &InputEvent, window, cx| if matches!(event, InputEvent::Blur) {
+            Field::Long(long) => cx.subscribe_in(long, window, |this, _, event: &InputEvent, window, cx| if matches!(event, InputEvent::Blur) {
                 ime::cancel_composition(window);
                 this.take_names(cx);
             }),
+        }).collect();
+        subscriptions.extend([
             cx.subscribe_in(&note, window, |this, _, event: &InputEvent, window, cx| if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                 ime::cancel_composition(window);
                 this.take_note(cx);
@@ -264,17 +332,9 @@ impl Main {
                 InputEvent::Blur => ime::cancel_composition(window),
                 _ => {}
             }),
-            cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                ime::cancel_composition(window);
-                this.take_names(cx);
-            }),
-            cx.subscribe_in(&fleet_name, window, |this, _, event: &InputEvent, window, cx| if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                ime::cancel_composition(window);
-                this.take_names(cx);
-            }),
             // Another program may have changed the folder while the user was away.
             cx.observe_window_activation(window, |this, window, cx| if window.is_window_active() { this.save(cx) }),
-        ];
+        ]);
         let watch = cx.spawn(async move |this, cx| loop {
             if this.update(cx, |this: &mut Self, cx| { this.look_for_page(cx); this.look_for_steps(cx) }).is_err() {
                 return;
@@ -282,14 +342,14 @@ impl Main {
             cx.background_executor().timer(Duration::from_millis(700)).await;
         });
         let mut main = Self {
-            store, mode: Mode::Workbench, side: Side::Market, dock: Dock::Compare, dock_open: true, fit: None, fleet: None, series: None, picked: None, preview: None, how: How::Smart,
-            market: Default::default(), fits: Vec::new(), library_open: None, folders_closed: HashSet::new(), fit_search, item_search, name, fleet_name,
-            shown_name: String::new(), shown_fleet_name: String::new(), series_name, series_notes, shown_series: Default::default(), note, noting: None, series_results: HashMap::new(),
+            store, mode: Mode::Workbench, side: Side::Market, dock: Dock::Compare, dock_open: true, fit: None, variant: None, fleet: None, place: None, new_in: None, picked: None, preview: None, how: How::Smart,
+            market: Default::default(), fits: Vec::new(), library_open: None, folders_closed: HashSet::new(), variants_open: HashSet::new(), fit_search, item_search, written,
+            note, noting: None, place_results: HashMap::new(),
             versions: Vec::new(), ticked: Vec::new(), pilot: Default::default(), say, fitted_scroll: ScrollHandle::new(), window: window.window_handle(), distances: HashMap::new(),
             fit_result: None, fleet_result: None, question: Question::Variations, scenarios: Vec::new(), compared: Vec::new(), compared_results: HashMap::new(),
             graph: Graph::Damage, lines: Vec::new(), page: None, page_time: None, page_new: false,
             notice: None, save_problem: None, saving: false, save_again: false, close_anyway: false,
-            calculation: Task::ready(()), dock_calculation: Task::ready(()), page_calculation: Task::ready(()), series_calculation: Task::ready(()), copilot_calculation: Task::ready(()), play_timer: Task::ready(()), save_timer: Task::ready(()),
+            calculation: Task::ready(()), dock_calculation: Task::ready(()), page_calculation: Task::ready(()), place_calculation: Task::ready(()), copilot_calculation: Task::ready(()), play_timer: Task::ready(()), save_timer: Task::ready(()),
             _page_watch: watch, _subscriptions: subscriptions,
         };
         main.list_fits(cx);
@@ -315,15 +375,16 @@ impl Main {
     pub fn pick(&mut self, item: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.preview = None;
         if catalog::kind(item) == catalog::Kind::Ship {
-            let document = model::new_fit(item, &catalog::name(item));
+            let mut document = model::new_fit(item, &catalog::name(item));
+            document.folder = self.new_in.take();
             let id = document.id.clone();
             self.store.put_fit(document);
             self.open_fit(id, window, cx);
             return self.changed(cx);
         }
-        let Some(id) = self.fit.clone() else { return self.tell(t("Open a fit first, or double-click a ship to start one", "先打开一个配置，或者双击一艘船新建一个"), true, cx) };
+        let Some(key) = self.key() else { return self.tell(t("Open a fit first, or double-click a ship to start one", "先打开一个配置，或者双击一艘船新建一个"), true, cx) };
         let (picked, how, mut result) = (self.picked, self.how, Err(String::new()));
-        self.store.edit_fit(&id, |document| result = model::place(&mut document.fit, picked, item, how));
+        self.store.edit(&key, |document| result = model::place(&mut document.fit, picked, item, how));
         match result {
             Ok(text) => self.tell(text, false, cx),
             Err(text) => self.tell(text, true, cx),
@@ -345,19 +406,39 @@ impl Main {
         cx.notify();
     }
 
+    /// What is on screen: a fit, and which variant of it.
+    pub fn key(&self) -> Option<Key> {
+        Some(Key { fit: self.fit.clone()?, variant: self.variant.clone() })
+    }
+    /// The open main or variant as a fit of its own.
+    fn document(&self) -> Option<Cow<'_, FitDocument>> {
+        levels::loadout(&self.store.library, &self.key()?)
+    }
+
     pub fn open_fit(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(Key::main(id), window, cx);
+    }
+
+    pub fn open(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
         self.take_names(cx);
-        self.series = None;
-        if self.fit.as_ref() != Some(&id) {
+        self.take_note(cx);
+        self.place = None;
+        self.new_in = None;
+        if self.key().as_ref() != Some(&key) {
             self.versions.clear();
             self.ticked.clear();
         }
+        let same = self.fit.as_ref() == Some(&key.fit);
         self.fit_result = None;
         self.picked = None;
         self.preview = None;
         self.scenarios.clear();
-        self.fit = Some(id);
+        self.fit = Some(key.fit);
+        self.variant = key.variant;
         self.show_names(window, cx);
+        if !same || self.variant.is_some() {
+            self.list_fits(cx);
+        }
         self.calculate(cx);
         cx.notify();
     }
@@ -375,52 +456,76 @@ impl Main {
         cx.notify();
     }
 
+    /// The name of what is open, for a sentence or a file.
     fn fit_name(&self) -> Option<String> {
-        self.store.library.fits.get(self.fit.as_ref()?).map(|fit| fit.name.clone())
+        levels::title(&self.store.library, &self.key()?)
     }
     fn group_name(&self) -> Option<String> {
         self.store.library.groups.get(self.fleet.as_ref()?).map(|group| group.name.clone())
     }
 
-    fn show_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (fit, fleet) = (self.fit_name().unwrap_or_default(), self.group_name().unwrap_or_default());
-        for (field, text, shown) in [(&self.name, fit, &mut self.shown_name), (&self.fleet_name, fleet, &mut self.shown_fleet_name)] {
-            if field.read(cx).value() != text.as_str() {
-                field.update(cx, |input, cx| input.set_value(text.clone(), window, cx));
-            }
-            *shown = text;
-        }
-        let series = self.series.as_ref().and_then(|id| self.store.library.series.get(id)).map(|own| (own.name.clone(), own.notes.clone().unwrap_or_default())).unwrap_or_default();
-        self.series_name.update(cx, |input, cx| if input.value() != series.0.as_str() { input.set_value(series.0.clone(), window, cx) });
-        self.series_notes.update(cx, |input, cx| if input.value() != series.1.as_str() { input.set_value(series.1.clone(), window, cx) });
-        self.shown_series = series;
+    fn line(&self, what: What) -> &Entity<InputState> {
+        match &self.field(what).field { Field::Line(line) => line, Field::Long(_) => unreachable!("{what:?} has several lines") }
+    }
+    fn long(&self, what: What) -> &Entity<TextareaState> {
+        match &self.field(what).field { Field::Long(long) => long, Field::Line(_) => unreachable!("{what:?} is one line") }
+    }
+    fn field(&self, what: What) -> &Written {
+        self.written.iter().find(|own| own.what == what).expect("every text has a field")
     }
 
-    /// The name fields are taken over when the user is done with them, so undo goes back one name and not one letter.
+    /// What the library has for a field; None when nothing is open that has it.
+    fn text_of(&self, what: What) -> Option<String> {
+        let fit = || self.store.library.fits.get(self.fit.as_ref()?);
+        let part = |text: Text| fit().map(|fit| levels::part_text(fit, self.variant.as_deref(), text).to_owned());
+        match what {
+            What::FitName => fit().map(|fit| levels::fit_name(fit).to_owned()),
+            What::FitNotes => fit().map(|fit| levels::fit_text(fit, Text::Notes).to_owned()),
+            What::FitWarning => fit().map(|fit| levels::fit_text(fit, Text::Warning).to_owned()),
+            What::PartName => part(Text::Name),
+            What::PartNotes => part(Text::Notes),
+            What::PartWarning => part(Text::Warning),
+            What::FleetName => self.group_name(),
+            What::PlaceName => self.open_place().map(|place| levels::place_name(&place).to_owned()),
+            What::PlaceNotes => self.open_place().map(|place| levels::place_notes(&place).to_owned()),
+        }
+    }
+
+    fn write(&mut self, what: What, text: &str, cx: &mut Context<Self>) {
+        let (fit, variant) = (self.fit.clone().unwrap_or_default(), self.variant.clone());
+        let part = |text: Text, value: &str, store: &mut Store| store.edit_fit(&fit, |document| levels::set_part_text(document, variant.as_deref(), text, value));
+        match what {
+            What::FitName => self.store.edit_fit(&fit, |document| levels::set_fit_text(document, Text::Name, text)),
+            What::FitNotes => self.store.edit_fit(&fit, |document| levels::set_fit_text(document, Text::Notes, text)),
+            What::FitWarning => self.store.edit_fit(&fit, |document| levels::set_fit_text(document, Text::Warning, text)),
+            What::PartName => part(Text::Name, text, &mut self.store),
+            What::PartNotes => part(Text::Notes, text, &mut self.store),
+            What::PartWarning => part(Text::Warning, text, &mut self.store),
+            What::FleetName => if let Some(id) = self.fleet.clone() { self.store.edit_group(&id, |group| group.name = text.to_owned()) },
+            What::PlaceName => self.rename_place(text, cx),
+            What::PlaceNotes => if let Some(folder) = self.place.clone() { self.store.describe_folder(&folder, |info| levels::set_place_notes(info, text)) },
+        }
+    }
+
+    fn show_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for index in 0..self.written.len() {
+            let text = self.text_of(self.written[index].what).unwrap_or_default();
+            self.written[index].show(text, window, cx);
+        }
+    }
+
+    /// The fields are taken over when the user is done with them, so undo goes back one name and not one letter.
     fn take_names(&mut self, cx: &mut Context<Self>) {
-        let typed = |field: &Entity<InputState>, shown: &str| Some(field.read(cx).value().trim().to_owned()).filter(|text| !text.is_empty() && text != shown);
-        let (fit, fleet) = (typed(&self.name, &self.shown_name), typed(&self.fleet_name, &self.shown_fleet_name));
         let mut changed = false;
-        if let Some(id) = self.series.clone().filter(|id| self.store.library.series.contains_key(id)) {
-            let (name, notes) = (typed(&self.series_name, &self.shown_series.0), self.series_notes.read(cx).value().trim().to_owned());
-            let notes = Some(notes).filter(|notes| *notes != self.shown_series.1.trim());
-            if name.is_some() || notes.is_some() {
-                self.shown_series = (name.clone().unwrap_or(std::mem::take(&mut self.shown_series.0)), notes.clone().unwrap_or(std::mem::take(&mut self.shown_series.1)));
-                self.store.edit_series(&id, |series| {
-                    if let Some(name) = name { series.name = name; }
-                    if let Some(notes) = notes { series.notes = Some(notes).filter(|notes| !notes.is_empty()); }
-                });
-                changed = true;
+        for index in 0..self.written.len() {
+            let (what, text) = (self.written[index].what, self.written[index].typed(cx));
+            // A main may do without a name of its own.
+            let may_be_empty = !matches!(what, What::FitName | What::FleetName | What::PlaceName) && !(what == What::PartName && self.variant.is_some());
+            if text == self.written[index].shown.trim() || text.is_empty() && !may_be_empty || self.text_of(what).is_none() {
+                continue;
             }
-        }
-        if let (Some(text), Some(id), Some(_)) = (fit, self.fit.clone(), self.fit_name()) {
-            self.shown_name = text.clone();
-            self.store.edit_fit(&id, |document| document.name = text);
-            changed = true;
-        }
-        if let (Some(text), Some(id), Some(_)) = (fleet, self.fleet.clone(), self.group_name()) {
-            self.shown_fleet_name = text.clone();
-            self.store.edit_group(&id, |group| group.name = text);
+            self.written[index].shown = text.clone();
+            self.write(what, &text, cx);
             changed = true;
         }
         if changed {
@@ -442,21 +547,26 @@ impl Main {
         let library = &self.store.library;
         self.fit.take_if(|id| !library.fits.contains_key(id));
         self.fleet.take_if(|id| !library.groups.contains_key(id));
-        self.series.take_if(|id| !library.series.contains_key(id));
-        self.compared.retain(|id| library.fits.contains_key(id));
-        let fit = self.fit.as_ref().map(|id| &library.fits[id].fit);
-        self.picked = self.picked.filter(|picked| fit.is_some_and(|fit| model::item_at(fit, *picked).is_some()));
+        self.compared.retain(|key| levels::loadout(library, key).is_some());
+        if self.key().is_some_and(|key| levels::loadout(&self.store.library, &key).is_none()) || self.fit.is_none() {
+            self.variant = None;
+        }
+        if self.place.is_some() && self.open_place().is_none() {
+            self.place = None;
+        }
+        let picked = self.picked.filter(|picked| self.document().is_some_and(|open| model::item_at(&open.fit, *picked).is_some()));
+        self.picked = picked;
         self.list_fits(cx);
         self.calculate(cx);
-        self.calculate_series(cx);
+        self.calculate_place(cx);
         cx.notify();
     }
 
     /// Prepares here, calculates in the background. A newer calculation replaces one that is still running.
     fn calculate(&mut self, cx: &mut Context<Self>) {
-        self.calculation = match &self.fit {
-            Some(id) => {
-                let request = stats::request(&self.store.library, id);
+        self.calculation = match self.key() {
+            Some(key) => {
+                let request = stats::request_of(&self.store.library, &key);
                 cx.spawn(async move |this, cx| {
                     let result = cx.background_executor().spawn(async move { request.and_then(|request| stats::run(&request)) }).await;
                     let _ = this.update(cx, |this, cx| { this.fit_result = Some(result); cx.notify(); });
@@ -512,8 +622,7 @@ impl Main {
         let (window, this) = (self.window, cx.entity());
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| this.update(cx, |this, cx| {
-                let typing = this.name.read(cx).value().trim() != this.shown_name.trim() || this.fleet_name.read(cx).value().trim() != this.shown_fleet_name.trim()
-                    || this.series.is_some() && (this.series_name.read(cx).value().trim() != this.shown_series.0.trim() || this.series_notes.read(cx).value().trim() != this.shown_series.1.trim());
+                let typing = this.written.iter().any(|own| own.typed(cx) != own.shown.trim());
                 if !typing {
                     this.show_names(window, cx);
                 }
@@ -542,8 +651,9 @@ impl Main {
         done
     }
 
-    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.take_names(cx);
+        self.take_note(cx);
         if self.store.undo() {
             self.changed(cx);
             self.show_names(window, cx);
@@ -592,16 +702,18 @@ impl Main {
             .child(mini("folder", self.store.path().display().to_string()).max_w(px(260.)).overflow_hidden().on_click(cx.listener(|this, _, window, cx| this.change_folder(window, cx))))
     }
 
-    /// Changes the language of the interface. Names in the library stay as the user wrote them.
+    /// Changes the language of the interface. Texts of the library stay as they were written, unless they come in both.
     pub fn speak(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_names(cx);
+        self.take_note(cx);
         lang::set(lang);
         self.notice = None;
         self.store.name_builtins();
-        for (field, text) in [(&self.fit_search, texts::fit_search()), (&self.item_search, texts::item_search()), (&self.name, texts::name()), (&self.fleet_name, texts::fleet_name()),
-            (&self.series_name, texts::series_name()), (&self.note, texts::note()), (&self.say, texts::say())] {
+        for (field, text) in [(&self.fit_search, texts::fit_search()), (&self.item_search, texts::item_search()), (&self.note, texts::note()), (&self.say, texts::say())] {
             field.update(cx, |input, cx| input.set_placeholder(text, window, cx));
         }
-        self.series_notes.update(cx, |input, cx| input.set_placeholder(texts::series_notes(), window, cx));
+        self.written.iter().for_each(|own| own.say(window, cx));
+        self.show_names(window, cx);
         self.distances.clear();
         self.list_distances(window, cx);
         self.list_market(cx);
@@ -660,8 +772,8 @@ impl Main {
     /// The workbench and co-pilot: they differ in the second column, and in whose version is in the middle.
     fn workbench(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let library = self.library_column(self.library_is_open(window), cx);
-        if let Some(series) = &self.series {
-            return h_flex().flex_1().min_h_0().w_full().items_start().child(library).child(self.series_view(series, cx)).into_any_element();
+        if let Some(place) = self.open_place() {
+            return h_flex().flex_1().min_h_0().w_full().items_start().child(library).child(self.place_view(place, cx)).into_any_element();
         }
         let (left, right) = self.sides(window);
         let column = |width: f32| div().w(px(width)).h_full().flex_none().bg(colors::panel()).border_color(colors::line());
@@ -686,10 +798,12 @@ impl Main {
         v_flex().size_full()
             .child(h_flex().w_full().flex_none().border_b_1().border_color(colors::line())
                 .child(side("side-market", t("Market", "市场").to_owned(), Side::Market, cx))
-                .child(side("side-records", t("Profiles", "档案").to_owned(), Side::Records, cx)))
+                .child(side("side-records", t("Profiles", "档案").to_owned(), Side::Records, cx))
+                .child(side("side-about", t("Notes", "说明").to_owned(), Side::About, cx)))
             .child(div().flex_1().min_h_0().w_full().child(match self.side {
                 Side::Market => self.market_view(cx).into_any_element(),
                 Side::Records => self.records_view(cx).into_any_element(),
+                Side::About => self.about_view(cx),
             }))
     }
 }

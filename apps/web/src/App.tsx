@@ -5,9 +5,11 @@ import { Dataset } from './data/dataset';
 import { createEngine, enginePricesLoad, type Engine, type FitStats } from './engine/adapter';
 import { fetchLatestSnapshot, loadPriceSettings, savePriceSettings, PRICE_REFRESH_MS, SNAPSHOT_URL, type PriceSettings } from './data/prices';
 import { importFit, setEngineFormatsRpc } from './formats';
-import { addAlternative, recordHistory } from '@exfa/format';
+import { addVariant, releaseVersion } from '@exfa/format';
 import { applyMarketPick, newFit, patchFit, requestFor, uid, type FitDoc, type Library, type MarketMode, type MarketSelection, type ModState } from './fit/model';
 import { setDocWs, workspacesOf } from './fit/library';
+import { addOption } from './fit/alternatives';
+import { fitKey, fitName, hasVariant, keysOf, openLoadout, partName, putOpen, removeVariant, splitKey } from './fit/levels';
 import { useAppState } from './store';
 import { CharacterEditor } from './ui/Character';
 import { Fitting } from './ui/Fitting';
@@ -99,11 +101,16 @@ export default function App() {
   const [pricesVer, setPricesVer] = useState(0);
   const injectedSnapId = useRef<string | null>(null);
   const { lib, settings } = state;
-  const fit = settings.activeFitId ? lib.fits[settings.activeFitId] ?? null : null;
+  // `doc` is the whole document; `fit` the same with the open variant as its main, which is what the rest of the page
+  // shows and changes. `setFit` writes it back to where it belongs, `saveDoc` replaces a whole document.
+  const doc = settings.activeFitId ? lib.fits[settings.activeFitId] ?? null : null;
+  const variant = hasVariant(doc, settings.activeVariant) ? settings.activeVariant : null;
+  const fit = useMemo(() => doc && openLoadout(doc, variant), [doc, variant]);
+  const openFit = useCallback((id: string | null, own: string | null = null) => update((s) => ({ ...s, settings: { ...s.settings, activeFitId: id, activeVariant: own } })), [update]);
   // Active workspace (docs/27 §5.4): falls back to 'default' when the saved id was deleted.
   const wsId = workspacesOf(lib).some((w) => w.id === settings.activeWorkspace) ? settings.activeWorkspace : 'default';
   const openGroup = (id: string) => { setGroupId(id); setDockTab('groups'); };
-  useEffect(() => { setSel(null); setCandidateId(null); setStripTab('variations'); }, [fit?.id]);
+  useEffect(() => { setSel(null); setCandidateId(null); setStripTab('variations'); }, [fit?.id, variant]);
 
   // Dataset and Engine initialize independently so the shell can report each startup phase.
   useEffect(() => {
@@ -136,25 +143,25 @@ export default function App() {
   }, [ecfg.datasetUrl, ecfg.wasmUrl]);
 
   const setLib = useCallback((l: Library) => update((s) => ({ ...s, lib: l })), [update]);
-  // Every save records the previous payload into the document's history (format recordHistory groups rapid edits).
-  const putFit = useCallback((f: FitDoc) => update((s) => {
-    const prev = s.lib.fits[f.id];
-    const next = { ...f, modified: new Date().toISOString() };
-    const recorded = prev ? recordHistory(prev, next) : next;
-    return { ...s, lib: { ...s.lib, fits: { ...s.lib.fits, [f.id]: recorded } } };
-  }), [update]);
   // undo / redo per fit (rapid changes such as slider drags are coalesced)
   const stateRef = useRef(state); stateRef.current = state;
   const hist = useRef<Record<string, { past: FitDoc[]; future: FitDoc[]; at: number }>>({});
   const [, setHistTick] = useState(0);
-  const setFit = useCallback((f: FitDoc, checkpoint = false) => {
-    const prev = stateRef.current.lib.fits[f.id];
-    const h = (hist.current[f.id] ??= { past: [], future: [], at: 0 });
+  const store = useCallback((id: string, change: (doc: FitDoc | undefined) => FitDoc, checkpoint = false) => {
+    const prev = stateRef.current.lib.fits[id];
+    const h = (hist.current[id] ??= { past: [], future: [], at: 0 });
     const now = Date.now();
     if (prev && (checkpoint || now - h.at > 400)) { h.past.push(prev); if (h.past.length > 100) h.past.shift(); }
     h.at = now; h.future = [];
-    putFit(f); setHistTick((x) => x + 1);
-  }, [putFit]);
+    update((s) => ({ ...s, lib: { ...s.lib, fits: { ...s.lib.fits, [id]: change(s.lib.fits[id]) } } }));
+    setHistTick((x) => x + 1);
+  }, [update]);
+  // Every save keeps the fit from before in the history of the main or variant (format recordHistory groups rapid edits).
+  const saveDoc = useCallback((f: FitDoc, checkpoint = true) => store(f.id, (held) => (held ? putOpen(held, null, f) : f), checkpoint), [store]);
+  const setFit = useCallback((f: FitDoc, checkpoint = false) => {
+    const { activeVariant } = stateRef.current.settings;
+    store(f.id, (held) => (held ? putOpen(held, hasVariant(held, activeVariant) ? activeVariant : null, f) : f), checkpoint);
+  }, [store]);
   const undoRedo = useCallback((dir: 'undo' | 'redo') => {
     const id = stateRef.current.settings.activeFitId;
     const cur = id ? stateRef.current.lib.fits[id] : null;
@@ -164,8 +171,8 @@ export default function App() {
     const f = from.pop();
     if (!f) return;
     to.push(cur); h.at = 0;
-    putFit(f); setHistTick((x) => x + 1);
-  }, [putFit]);
+    update((s) => ({ ...s, lib: { ...s.lib, fits: { ...s.lib.fits, [f.id]: { ...f, modified: new Date().toISOString() } } } })); setHistTick((x) => x + 1);
+  }, [update]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable=true]');
@@ -183,7 +190,7 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [undoRedo, update]);
-  const addFit = useCallback((f: FitDoc) => { const now = new Date().toISOString(); f = { ...f, created: f.created ?? now, modified: f.modified ?? now }; update((s) => ({ ...s, lib: { ...s.lib, fits: { ...s.lib.fits, [f.id]: setDocWs(f, s.settings.activeWorkspace) } }, settings: { ...s.settings, activeFitId: f.id } })); }, [update]);
+  const addFit = useCallback((f: FitDoc) => { const now = new Date().toISOString(); f = { ...f, created: f.created ?? now, modified: f.modified ?? now }; update((s) => ({ ...s, lib: { ...s.lib, fits: { ...s.lib.fits, [f.id]: setDocWs(f, s.settings.activeWorkspace) } }, settings: { ...s.settings, activeFitId: f.id, activeVariant: null } })); }, [update]);
 
   // First visit / share link: format input is parsed by the Engine worker before the first calc.
   useEffect(() => {
@@ -197,7 +204,7 @@ export default function App() {
         const current = stateRef.current;
         if (!Object.keys(current.lib.fits).length) { const demo = await importFit(ds, DEMO_EFT, 'eft'); if (alive) addFit(demo); }
         else if (!current.settings.activeFitId || !current.lib.fits[current.settings.activeFitId]) {
-          update((s) => ({ ...s, settings: { ...s.settings, activeFitId: Object.keys(s.lib.fits)[0] } }));
+          update((s) => ({ ...s, settings: { ...s.settings, activeFitId: Object.keys(s.lib.fits)[0], activeVariant: null } }));
         }
       } catch (e) {
         if (alive) setLoadMsg(`${t('failed to load fit')}: ${(e as Error).message}`);
@@ -346,14 +353,34 @@ export default function App() {
     setStripTab('alternatives');
     setDockTab('strip');
   };
-  /** "+ 可替代": add the row's type as an option of the selected item's Alternative (format addAlternative). */
+  /** "+ Alternative": lets the row's type stand in for the selected item. */
   const addAlternativeOption = (typeId: number) => {
-    const s = stateRef.current;
-    const f = s.settings.activeFitId ? s.lib.fits[s.settings.activeFitId] : null;
-    if (!f || !sel || sel.list === 'fighters') return;
-    setFit(addAlternative(f, { list: sel.list, index: sel.index }, [typeId]), true);
-    notify({ kind: 'ok', text: `${t('Alternatives')}: + ${ds?.name(typeId) ?? typeId}`, action: { label: t('Undo'), onClick: () => undoRedo('undo') } });
+    if (!ds || !fit || !sel) return;
+    setFit(addOption(ds, fit, sel, typeId), true);
+    notify({ kind: 'ok', text: `${t('Alternatives')}: + ${ds.name(typeId)}`, action: { label: t('Undo'), onClick: () => undoRedo('undo') } });
   };
+  const undoAction = { label: t('Undo'), onClick: () => undoRedo('undo') };
+  const newVariant = (name: string) => {
+    if (!doc) return;
+    const next = addVariant(doc, name, variant);
+    saveDoc(next);
+    openFit(doc.id, next.variants!.at(-1)!.id);
+    notify({ kind: 'ok', text: `${t('New variant')}: ${name}`, action: undoAction });
+  };
+  const dropVariant = (id: string) => {
+    if (!doc) return;
+    const name = partName(doc, id);
+    saveDoc(removeVariant(doc, id));
+    openFit(doc.id);
+    notify({ kind: 'ok', text: t('Deleted “{name}”').replace('{name}', () => name), action: undoAction });
+  };
+  const release = () => {
+    if (!fit) return;
+    const next = releaseVersion(fit);
+    setFit(next, true);
+    notify({ kind: 'ok', text: `${t('Kept as')} ${next.versions!.at(-1)!.name}`, action: undoAction });
+  };
+  const [compared, setCompared] = useState<string[] | null>(null);
   const writeBackAdjustments = () => {
     if (!fit || !stats?.adjustments?.length) return;
     const previous = fit;
@@ -469,7 +496,7 @@ export default function App() {
           {left === 'market' && <Market ds={ds} engine={engineReady ? engineRef.current : null} onPick={pick} onPreview={previewPick} onInfo={setInfo} locate={locate} candidateId={candidateId} />}
           {left === 'fits' && <FitBrowser ds={ds} lib={lib} activeId={fit?.id ?? null} status={storeStatus}
             wsId={wsId} onWs={(id) => update((s) => ({ ...s, settings: { ...s.settings, activeWorkspace: id } }))} onOpenGroup={openGroup}
-            onOpen={(id) => update((s) => ({ ...s, settings: { ...s.settings, activeFitId: id } }))} onLib={setLib} onInfo={locateType} onSaveDoc={setFit} />}
+            activeVariant={variant} onOpen={openFit} onLib={setLib} onInfo={locateType} onSaveDoc={saveDoc} />}
           {left === 'char' && <CharacterEditor ds={ds} lib={lib} fit={fit} onLib={setLib} onFit={setFit} />}
           {left === 'profiles' && <Profiles lib={lib} fit={fit} onLib={setLib} onFit={setFit} />}
           </>}
@@ -493,6 +520,9 @@ export default function App() {
           <div className="fit-area">
             {!ds ? <div className="skeleton-fit"><i /><i /><i /><i /><i /><i /><i /><i /></div>
               : fit ? <Fitting ds={ds} fit={fit} lib={lib} stats={stats} onChange={setFit} onInfo={locateType} addProjected={addProjected} setAddProjected={setAddProjected}
+                levels={{ variant, onVariant: (id) => openFit(fit.id, id), onAddVariant: newVariant, onRemoveVariant: dropVariant, onRelease: release,
+                  onCompare: () => { setCompared(keysOf(fit)); setDockTab('compare'); },
+                  onOpenRelative: (target) => (target.kind === 'group' ? openGroup(target.id) : openFit(target.id, target.variant ?? null)) }}
                 selection={sel} onSelect={(id, selection, ctx) => selectFitted(id, selection, ctx)} onOpenVariations={(id, selection, ctx) => openVariations(id, selection, ctx)} onOpenAlternatives={(id, selection, ctx) => openAlternatives(id, selection, ctx)} />
                 : <p className="muted">{t('No fit selected.')}</p>}
           </div>
@@ -524,12 +554,12 @@ export default function App() {
                   }}
                   onAddAlternative={addAlternativeOption} />
                   : dockTab === 'graphs' ? fit
-                    ? <Graphs st={stats} engine={engineReady ? engineRef.current : null} request={request} engineReady={engineReady} lib={lib} fitId={fit.id} />
+                    ? <Graphs key={fitKey(fit.id, variant)} st={stats} engine={engineReady ? engineRef.current : null} request={request} engineReady={engineReady} lib={lib} fitId={fit.id} fit={fit} variant={variant} />
                     : <p className="muted">{t('No fit selected.')}</p>
-                    : dockTab === 'compare' ? <Compare ds={ds} lib={lib} activeId={fit?.id ?? null} engine={engineReady ? engineRef.current : null} onOpen={(id) => { update((s) => ({ ...s, settings: { ...s.settings, activeFitId: id } })); setDockTab('strip'); }} />
+                    : dockTab === 'compare' ? <Compare key={compared?.join() ?? ''} ds={ds} lib={lib} chosen={compared} activeId={fit ? fitKey(fit.id, variant) : null} engine={engineReady ? engineRef.current : null} onOpen={(key) => { const { fit_id, variant_id } = splitKey(key); openFit(fit_id, variant_id ?? null); setDockTab('strip'); }} />
                       : dockTab === 'groups' ? <Groups ds={ds} lib={lib} groupId={groupId} wsId={wsId} engine={engineReady ? engineRef.current : null}
-                        onLib={setLib} onSelect={setGroupId} onOpenFit={(id) => update((s) => ({ ...s, settings: { ...s.settings, activeFitId: id } }))} />
-                        : dockTab === 'import-export' ? <ImportExport ds={ds} fit={fit} lib={lib} stats={stats} wsId={wsId}
+                        onLib={setLib} onSelect={setGroupId} onOpenFit={openFit} />
+                        : dockTab === 'import-export' ? <ImportExport ds={ds} fit={fit && { ...fit, name: variant ? `${fitName(fit)} · ${partName(fit, variant)}` : fit.name }} lib={lib} stats={stats} wsId={wsId}
                         calc={engineReady && engineRef.current ? (r) => engineRef.current!.calc(r) : null}
                         onImport={(f) => addFit(f)} onLib={setLib} />
                         : <p className="muted">{t('No fit selected.')}</p>}

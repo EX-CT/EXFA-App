@@ -14,7 +14,7 @@ const DB_NAME = 'eve-fit-web', DB_VERSION = 2;
 /** The part of the library that is not fit documents, stored as one kv entry ("index"). `workspaces` is the
  *  workspace registry and `ws` the entity→workspace tag map for non-documents (groups, fleets); both are
  *  app-private fields inside the index JSON (docs carry their own tag on `doc.ui.ws`). */
-export type LibraryIndex = Pick<Library, 'characters' | 'damage_patterns' | 'target_profiles' | 'scenarios' | 'fleets' | 'groups' | 'folders'> & {
+export type LibraryIndex = Pick<Library, 'characters' | 'damage_patterns' | 'target_profiles' | 'scenarios' | 'fleets' | 'groups' | 'folders' | 'folder_info' | 'series'> & {
   workspaces?: WorkspaceMeta[]; ws?: Record<string, string>;
 };
 export type StoredLibrary = LibraryIndex & { fits: Record<string, FitDoc> };
@@ -29,10 +29,11 @@ export interface LibraryBackend {
 const req = <T>(r: IDBRequest<T>) => new Promise<T>((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const done = (tx: IDBTransaction) => new Promise<void>((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error ?? new Error('transaction aborted')); });
 
-const emptyIndex = (): LibraryIndex => ({ characters: {}, damage_patterns: {}, target_profiles: {}, scenarios: {}, fleets: {}, groups: {}, folders: [], workspaces: [{ id: 'default', name: 'Default' }], ws: {} });
+const emptyIndex = (): LibraryIndex => ({ characters: {}, damage_patterns: {}, target_profiles: {}, scenarios: {}, fleets: {}, groups: {}, folders: [], folder_info: {}, series: {}, workspaces: [{ id: 'default', name: 'Default' }], ws: {} });
 const indexPart = (lib: StoredLibrary | Library): LibraryIndex => ({
   characters: userOnly(lib.characters ?? {}), damage_patterns: userOnly(lib.damage_patterns ?? {}), target_profiles: userOnly(lib.target_profiles ?? {}),
   scenarios: userOnly(lib.scenarios ?? {}), fleets: lib.fleets ?? {}, groups: lib.groups ?? {}, folders: lib.folders ?? [],
+  folder_info: lib.folder_info ?? {}, series: lib.series ?? {},
   workspaces: (lib as { workspaces?: WorkspaceMeta[] }).workspaces ?? emptyIndex().workspaces,
   ws: (lib as { ws?: Record<string, string> }).ws ?? {},
 });
@@ -106,6 +107,8 @@ export function localStorageBackend(storage: Storage = localStorage, key = 'eve-
         fleets: (src.fleets ?? {}) as LibraryIndex['fleets'],
         groups: (src.groups ?? {}) as LibraryIndex['groups'],
         folders: Array.isArray(src.folders) ? src.folders as string[] : [],
+        folder_info: (src.folder_info ?? {}) as LibraryIndex['folder_info'],
+        series: (src.series ?? {}) as LibraryIndex['series'],
         workspaces: Array.isArray(src.workspaces) ? src.workspaces as WorkspaceMeta[] : emptyIndex().workspaces,
         ws: (src.ws && typeof src.ws === 'object' ? src.ws : {}) as Record<string, string>,
       };
@@ -144,6 +147,7 @@ export function storedPart(lib: Library): StoredLibrary {
     fits: lib.fits,
     characters: userOnly(lib.characters), damage_patterns: userOnly(lib.damage_patterns), target_profiles: userOnly(lib.target_profiles),
     scenarios: userOnly(lib.scenarios ?? {}), fleets: lib.fleets ?? {}, groups: lib.groups ?? {}, folders: lib.folders ?? [],
+    folder_info: lib.folder_info ?? {}, series: lib.series ?? {},
     workspaces: (lib as { workspaces?: WorkspaceMeta[] }).workspaces ?? emptyIndex().workspaces,
     ws: (lib as { ws?: Record<string, string> }).ws ?? {},
   };

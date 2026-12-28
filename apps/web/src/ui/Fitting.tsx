@@ -3,11 +3,13 @@ import { t } from '../i18n';
 const tr = t;
 import type { InfoCtx } from './Market';
 import type { Dataset, Slot } from '../data/dataset';
-import { applyBranch, branchDiverged, captureBranch } from '@exfa/format';
+import { alternativeAt } from '../fit/alternatives';
+import { fitName, fitTitle, fitKey, placesOf, placeTitle, splitKey, withText } from '../fit/levels';
+import { FitNotes, FitWords, PartsBar, type LevelProps } from './Levels';
 import { addItemToFit, draggedType, moveModule, patchFit, patchLinks, patchRefs, type FitDoc, type FitModule, type Library, type MarketSelection, type ModState, type ProjectedItem } from '../fit/model';
 import { allowedStates } from '../fit/states';
 import type { FitStats } from '../engine/adapter';
-import { FloatMenu, fmt, InlineEdit, Popover, Tabs, TypeIcon } from './common';
+import { FloatMenu, fmt, Popover, Tabs, TypeIcon } from './common';
 import { applyImplantSet, saveUserImplantSets, useSdePresets, userImplantSets, type ImplantSet } from '../data/sdePresets';
 
 const SLOTS: [Slot, string][] = [['high', 'High slots'], ['mid', 'Mid slots'], ['low', 'Low slots'], ['rig', 'Rigs'], ['subsystem', 'Subsystems'], ['service', 'Services']];
@@ -21,11 +23,11 @@ export interface FitProps {
   onOpenAlternatives?: (id: number, selection: MarketSelection, ctx?: InfoCtx) => void;
 }
 
-/** ⇄n badge for items carrying an alternative (opens the compare strip's 可替代 tab). */
-function AltBadge({ fit, altId, onOpen }: { fit: FitDoc; altId?: string | null; onOpen: (e: React.MouseEvent) => void }) {
-  const alt = altId ? fit.alternatives.find((a) => a.id === altId) : null;
+/** ≈n badge for items that others may stand in for (opens the compare strip's 可替代 tab). */
+function AltBadge({ fit, at, onOpen }: { fit: FitDoc; at: NonNullable<MarketSelection>; onOpen: FitProps['onOpenAlternatives'] }) {
+  const alt = alternativeAt(fit, at), item = fit.fit[at.list][at.index];
   if (!alt) return null;
-  return <button className="mini alt-open" title={`${t('Alternatives')} (${alt.options.length} ${t('options')})`} onClick={onOpen}>⇄{alt.options.length}</button>;
+  return <button className="mini alt-open" title={`${t('Alternatives')} (${alt.options.length} ${t('options')})`} onClick={(e) => { e.stopPropagation(); onOpen?.(typeof item === 'number' ? item : item.type_id, at, at.list === 'modules' ? { module: at.index } : at.list === 'drones' ? { drone: at.index } : undefined); }}>≈{alt.options.length}</button>;
 }
 
 function slotTotal(ds: Dataset, fit: FitDoc, stats: FitStats | null, s: Slot): number {
@@ -126,7 +128,7 @@ function ModuleRow(p: { ds: Dataset; m: FitModule; idx: number; grp?: number[]; 
         e.stopPropagation();
         p.onOpenVariations?.(m.type_id, { list: 'modules', index: idx }, { module: idx });
       }}>⇄{variations.length}</button>}
-      <AltBadge fit={fit} altId={m.alt_id} onOpen={(e) => { e.stopPropagation(); p.onOpenAlternatives?.(m.type_id, { list: 'modules', index: idx }, { module: idx }); }} />
+      <AltBadge fit={fit} at={{ list: 'modules', index: idx }} onOpen={p.onOpenAlternatives} />
       {m.charge_type_id ? <TypeIcon id={m.charge_type_id} size={18} /> : null}
       {charges.length > 0 && (
         <select value={m.charge_type_id ?? ''} onChange={(e) => set({ charge_type_id: e.target.value ? +e.target.value : null })}>
@@ -246,6 +248,8 @@ function Bays(p: FitProps) {
   const dehp = (i: number) => ehpTotal(p.stats?.drones?.items?.find((x: any) => x.drone_index === i));
   const fehp = (i: number) => ehpTotal(p.stats?.fighters?.items?.find((x: any) => x.fighter_index === i));
   const rm = <K extends 'drones' | 'fighters' | 'implants' | 'boosters' | 'cargo'>(k: K, i: number) => onChange(patchFit(fit, { [k]: (f[k] as unknown[]).filter((_, j) => j !== i) }));
+  const rowClass = (list: string, index: number) => 'mod' + (p.selection?.list === list && p.selection.index === index ? ' selected' : '');
+  const rowPick = (id: number, at: NonNullable<MarketSelection>) => (e: React.MouseEvent) => { if (!(e.target as HTMLElement).closest('button, input, select, label')) p.onSelect?.(id, at); };
   const [bm, setBm] = useState<{ x: number; y: number; id: number; del: () => void } | null>(null);
   const rowCtx = (e: React.MouseEvent, id: number, del: () => void) => { e.preventDefault(); setBm({ x: e.clientX, y: e.clientY, id, del }); };
   return (
@@ -261,7 +265,7 @@ function Bays(p: FitProps) {
         <div className={'mod' + (p.selection?.list === 'drones' && p.selection.index === i ? ' selected' : '')} key={i}
           onClick={(e) => { if (!(e.target as HTMLElement).closest('button, input, select, label')) p.onSelect?.(d.type_id, { list: 'drones', index: i }, { drone: i }); }}
           onContextMenu={(e) => rowCtx(e, d.type_id, () => rm('drones', i))}><TypeIcon id={d.type_id} size={18} /><span className="mname" title={ds.name(d.type_id)}>{ds.name(d.type_id)}</span>
-          <AltBadge fit={fit} altId={d.alt_id} onOpen={(e) => { e.stopPropagation(); p.onOpenAlternatives?.(d.type_id, { list: 'drones', index: i }, { drone: i }); }} />
+          <AltBadge fit={fit} at={{ list: 'drones', index: i }} onOpen={p.onOpenAlternatives} />
           <span>{t('qty')} <Qty value={d.quantity} min={1} onChange={(v) => onChange(patchFit(fit, { drones: f.drones.map((x, j) => (j === i ? { ...x, quantity: v, active: Math.min(x.active, v) } : x)) }))} /></span>
           <span>{t('active')} <Qty value={d.active} max={d.quantity} onChange={(v) => onChange(patchFit(fit, { drones: f.drones.map((x, j) => (j === i ? { ...x, active: v } : x)) }))} /></span>
           {dehp(i) != null && <span className="muted dehp" title={t('EHP of one drone (damage pattern of the fit)')}>{Math.round(dehp(i)!)} EHP</span>}
@@ -270,6 +274,7 @@ function Bays(p: FitProps) {
         <div className={'mod' + (p.selection?.list === 'fighters' && p.selection.index === i ? ' selected' : '')} key={i}
           onClick={(e) => { if (!(e.target as HTMLElement).closest('button, input, select, label')) p.onSelect?.(f.type_id, { list: 'fighters', index: i }); }}
           onContextMenu={(e) => rowCtx(e, f.type_id, () => rm('fighters', i))}><TypeIcon id={f.type_id} size={18} /><span className="mname" title={ds.name(f.type_id)}>{ds.name(f.type_id)}</span>
+          <AltBadge fit={fit} at={{ list: 'fighters', index: i }} onOpen={p.onOpenAlternatives} />
           <span>{t('squadron')} <Qty value={f.quantity} min={1} onChange={(v) => onChange(patchFit(fit, { fighters: fit.fit.fighters.map((x, j) => (j === i ? { ...x, quantity: v } : x)) }))} /></span>
           <label><input type="checkbox" checked={f.active} onChange={(e) => onChange(patchFit(fit, { fighters: fit.fit.fighters.map((x, j) => (j === i ? { ...x, active: e.target.checked } : x)) }))} /> {t('launched')}</label>
           {fehp(i) != null && <span className="muted fehp" title={t('EHP of one fighter (damage pattern of the fit)')}>{Math.round(fehp(i)!)} EHP</span>}
@@ -285,8 +290,8 @@ function Bays(p: FitProps) {
           })}</div></div>))}</div>}
       <ImplantSets {...p} />
       {(f.implants.length > 0 || f.boosters.length > 0) && <div className="bay"><h4>{t('Implants & boosters')}</h4>
-        {f.implants.map((t, i) => <div className="mod" key={'i' + i} onContextMenu={(e) => rowCtx(e, t, () => rm('implants', i))}><TypeIcon id={t} size={18} /><span className="mname" onClick={() => onInfo(t)}>{ds.name(t)}</span><span className="muted">{tr('slot')} {ds.attr(t, 'implantness') ?? '?'}</span><button className="mini" onClick={() => rm('implants', i)}>✕</button></div>)}
-        {f.boosters.map((b, i) => <div className="mod" key={'b' + i} onContextMenu={(e) => rowCtx(e, b.type_id, () => rm('boosters', i))}><TypeIcon id={b.type_id} size={18} /><span className="mname" onClick={() => onInfo(b.type_id)}>{ds.name(b.type_id)}</span><span className="muted">{t('booster slot')} {ds.attr(b.type_id, 'boosterness') ?? '?'}</span><button className="mini" onClick={() => rm('boosters', i)}>✕</button>
+        {f.implants.map((t, i) => <div className={rowClass('implants', i)} key={'i' + i} onClick={rowPick(t, { list: 'implants', index: i })} onContextMenu={(e) => rowCtx(e, t, () => rm('implants', i))}><TypeIcon id={t} size={18} /><span className="mname">{ds.name(t)}</span><AltBadge fit={fit} at={{ list: 'implants', index: i }} onOpen={p.onOpenAlternatives} /><span className="muted">{tr('slot')} {ds.attr(t, 'implantness') ?? '?'}</span><button className="mini" onClick={() => rm('implants', i)}>✕</button></div>)}
+        {f.boosters.map((b, i) => <div className={rowClass('boosters', i)} key={'b' + i} onClick={rowPick(b.type_id, { list: 'boosters', index: i })} onContextMenu={(e) => rowCtx(e, b.type_id, () => rm('boosters', i))}><TypeIcon id={b.type_id} size={18} /><span className="mname">{ds.name(b.type_id)}</span><AltBadge fit={fit} at={{ list: 'boosters', index: i }} onOpen={p.onOpenAlternatives} /><span className="muted">{t('booster slot')} {ds.attr(b.type_id, 'boosterness') ?? '?'}</span><button className="mini" onClick={() => rm('boosters', i)}>✕</button>
           <div className="subopts">{ds.boosterSideEffects(b.type_id).map((se) => {
             const on = (b.side_effects ?? []).includes(se.effect);
             const toggle = () => onChange(patchFit(fit, { boosters: f.boosters.map((x, j) => (j === i ? { ...x, side_effects: on ? (x.side_effects ?? []).filter((e) => e !== se.effect) : [...(x.side_effects ?? []), se.effect] } : x)) }));
@@ -297,7 +302,7 @@ function Bays(p: FitProps) {
         <div className={'mod' + (p.selection?.list === 'cargo' && p.selection.index === i ? ' selected' : '')} key={i}
           onClick={(e) => { if (!(e.target as HTMLElement).closest('button, input, select, label')) p.onSelect?.(c.type_id, { list: 'cargo', index: i }); }}
           onContextMenu={(e) => rowCtx(e, c.type_id, () => rm('cargo', i))}><TypeIcon id={c.type_id} size={18} /><span className="mname" title={ds.name(c.type_id)}>{ds.name(c.type_id)}</span>
-          <AltBadge fit={fit} altId={c.alt_id} onOpen={(e) => { e.stopPropagation(); p.onOpenAlternatives?.(c.type_id, { list: 'cargo', index: i }); }} />
+          <AltBadge fit={fit} at={{ list: 'cargo', index: i }} onOpen={p.onOpenAlternatives} />
           <span>x <Qty value={c.quantity} min={1} max={1e6} onChange={(v) => onChange(patchFit(fit, { cargo: f.cargo.map((x, j) => (j === i ? { ...x, quantity: v } : x)) }))} /></span>
           <button className="mini" onClick={() => rm('cargo', i)}>✕</button></div>))}</div>}
     </>
@@ -313,6 +318,7 @@ function Projected(p: FitProps & { addProjected: boolean; setAddProjected: (b: b
   const env = fit.fit.environment;
   const beacons = Object.entries(ds.raw.environment?.effect_beacons ?? {}).sort((a, b) => a[1].kind.localeCompare(b[1].kind) || a[1].name.localeCompare(b[1].name));
   const others = Object.values(lib.fits).filter((f) => f.id !== fit.id);
+  const nameOf = (id: string, own?: string) => (lib.fits[id] ? fitTitle(lib.fits[id], own) : t('(deleted)'));
   const [pf, setPf] = useState('');
   const [bf, setBf] = useState('');
   const setP = (i: number, patch: object) => onChange(patchFit(fit, { projected: projected.map((x, j) => (j === i ? { ...x, ...patch } as ProjectedItem : x)) }));
@@ -339,23 +345,23 @@ function Projected(p: FitProps & { addProjected: boolean; setAddProjected: (b: b
       ))}
       {projectedFits.map((x, i) => (
         <div className="mod" key={'pf' + i} onContextMenu={(e) => { e.preventDefault(); setPm({ x: e.clientX, y: e.clientY, id: null, del: () => onChange(patchLinks(fit, { projected_fits: projectedFits.filter((_, j) => j !== i) })) }); }}>
-          <span className="mname">{t('Fit')}: {lib.fits[x.fit_id]?.name ?? t('(deleted)')}</span>
+          <span className="mname">{t('Fit')}: {nameOf(x.fit_id, x.variant_id)}</span>
           <span>×<Qty value={x.amount} min={1} max={50} onChange={(v) => onChange(patchLinks(fit, { projected_fits: projectedFits.map((y, j) => (j === i ? { ...y, amount: v } : y)) }))} /></span>
           <span>{t('at')} <input className="qty wide" type="number" min={0} step={500} value={x.distance_m ?? ''} placeholder={t('any')} onChange={(e) => onChange(patchLinks(fit, { projected_fits: projectedFits.map((y, j) => (j === i ? { ...y, distance_m: e.target.value === '' ? null : +e.target.value } : y)) }))} /> m</span>
           <button className="mini" onClick={() => onChange(patchLinks(fit, { projected_fits: projectedFits.filter((_, j) => j !== i) }))}>✕</button>
         </div>
       ))}
       <div className="row">
-        <select value={pf} onChange={(e) => setPf(e.target.value)}><option value="">{t('project a saved fit…')}</option>{others.map((f) => <option key={f.id} value={f.id}>{f.name} ({ds.name(f.fit.ship.type_id)})</option>)}</select>
-        <button disabled={!pf} onClick={() => { onChange(patchLinks(fit, { projected_fits: [...projectedFits, { fit_id: pf, amount: 1, distance_m: 10000 }] })); setPf(''); }}>{t('Project fit')}</button>
+        <select value={pf} onChange={(e) => setPf(e.target.value)}><option value="">{t('project a saved fit…')}</option>{others.flatMap((f) => [undefined, ...(f.variants ?? []).map((own) => own.id)].map((own) => <option key={fitKey(f.id, own)} value={fitKey(f.id, own)}>{fitTitle(f, own)} ({ds.name(f.fit.ship.type_id)})</option>))}</select>
+        <button disabled={!pf} onClick={() => { onChange(patchLinks(fit, { projected_fits: [...projectedFits, { ...splitKey(pf), amount: 1, distance_m: 10000 }] })); setPf(''); }}>{t('Project fit')}</button>
       </div>
       <h4>{t('Fleet boosters (command bursts)')}</h4>
       {boosterIds.map((id) => (
-        <div className="mod" key={id}><span className="mname">{lib.fits[id]?.name ?? t('(deleted)')}</span>
+        <div className="mod" key={id}><span className="mname">{nameOf(id)}</span>
           <button className="mini" onClick={() => onChange(patchLinks(fit, { booster_fit_ids: boosterIds.filter((x) => x !== id) }))}>✕</button></div>
       ))}
       <div className="row">
-        <select value={bf} onChange={(e) => setBf(e.target.value)}><option value="">{t('add booster fit…')}</option>{others.map((f) => <option key={f.id} value={f.id}>{f.name} ({ds.name(f.fit.ship.type_id)})</option>)}</select>
+        <select value={bf} onChange={(e) => setBf(e.target.value)}><option value="">{t('add booster fit…')}</option>{others.map((f) => <option key={f.id} value={f.id}>{fitName(f)} ({ds.name(f.fit.ship.type_id)})</option>)}</select>
         <button disabled={!bf} onClick={() => { onChange(patchLinks(fit, { booster_fit_ids: [...new Set([...boosterIds, bf])] })); setBf(''); }}>{t('Add booster')}</button>
       </div>
       <h4>{t('Manual fleet buffs')}</h4>
@@ -388,12 +394,15 @@ function Projected(p: FitProps & { addProjected: boolean; setAddProjected: (b: b
   );
 }
 
-export function Fitting(p: FitProps & { addProjected: boolean; setAddProjected: (b: boolean) => void }) {
+export type LevelActions = Omit<LevelProps, 'ds' | 'lib' | 'fit' | 'onChange'>;
+export function Fitting(p: FitProps & { levels: LevelActions; addProjected: boolean; setAddProjected: (b: boolean) => void }) {
   const { ds, fit, lib, stats, onChange } = p;
-  const [tab, setTab] = useState<'fit' | 'proj' | 'opts'>('fit');
+  const [tab, setTab] = useState<'fit' | 'proj' | 'about' | 'opts'>('fit');
   const [menu, setMenu] = useState<{ i: number; x: number; y: number } | null>(null);
   const [shipMenu, setShipMenu] = useState<{ x: number; y: number } | null>(null);
   const ship = fit.fit.ship;
+  const levels: LevelProps = { ds, lib, fit, onChange, ...p.levels };
+  const place = placeTitle(placesOf(lib), fit.folder);
   const shipVars = ds.variations(ship.type_id);
   const modes = ds.skills.length ? Object.entries(ds.raw.types).filter(([, t]) => t.group === 1306 && t.name.startsWith(ds.name(ship.type_id, 'en') + ' ')).map(([k]) => +k) : [];
   // Pyfa: dropping a market item anywhere on the fitting canvas adds it to its natural slot/bay
@@ -425,16 +434,8 @@ export function Fitting(p: FitProps & { addProjected: boolean; setAddProjected: 
             )}
           </FloatMenu>
         )}
-        <input value={fit.name} onChange={(e) => onChange({ ...fit, name: e.target.value })} />
-        {fit.branches.length > 0 && (
-          <select className="branchsel" value={fit.active_branch ?? ''} title={t('Branch')}
-            onChange={(e) => { const v = e.target.value; if (v) onChange(applyBranch(fit, v)); }}>
-            {!fit.active_branch && <option value="">{t('branch…')}</option>}
-            {fit.branches.map((b) => <option key={b.id} value={b.id}>{b.name}{fit.active_branch === b.id && branchDiverged(fit) ? ' *' : ''}</option>)}
-          </select>
-        )}
-        {fit.active_branch && branchDiverged(fit) && <span className="diverged" title={t('current state differs from this branch')}>*</span>}
-        {fit.alternatives.length > 0 && <InlineEdit className="branch-save" value="" placeholder={t('Save as branch')} onCommit={(v) => { if (v) onChange(captureBranch(fit, v)); }} />}
+        {place && <span className="muted fit-place">{place} /</span>}
+        <input className="fit-name" value={fitName(fit)} onChange={(e) => onChange(withText(fit, 'name', e.target.value))} />
         {modes.length > 0 && (
           <select value={ship.mode_type_id ?? ''} onChange={(e) => onChange(patchFit(fit, { ship: { ...ship, mode_type_id: e.target.value ? +e.target.value : null } }))}>
             <option value="">{t('mode: default')}</option>{modes.map((m) => <option key={m} value={m}>{ds.name(m)}</option>)}
@@ -450,7 +451,9 @@ export function Fitting(p: FitProps & { addProjected: boolean; setAddProjected: 
           {Object.values(lib.target_profiles).filter((x) => !x.id.startsWith('sde:') || x.id === fit.refs.target_profile_id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
         </select>
       </div>
-      <Tabs tabs={[['fit', t('Fitting')], ['proj', `${t('Projected / fleet / environment')} (${fit.fit.projected.length + fit.links.projected_fits.length + fit.links.booster_fit_ids.length + fit.fit.environment.effect_type_ids.length})`], ['opts', t('Options')]]} value={tab} onChange={setTab} />
+      <PartsBar {...levels} />
+      <FitWords fit={fit} variant={levels.variant} onOpen={() => setTab('about')} />
+      <Tabs tabs={[['fit', t('Fitting')], ['about', t('Notes & versions')], ['proj', `${t('Projected / fleet / environment')} (${fit.fit.projected.length + fit.links.projected_fits.length + fit.links.booster_fit_ids.length + fit.fit.environment.effect_type_ids.length})`], ['opts', t('Options')]]} value={tab} onChange={setTab} />
       {tab === 'fit' && (
         <>
           {SLOTS.map(([s, label]) => {
@@ -479,13 +482,13 @@ export function Fitting(p: FitProps & { addProjected: boolean; setAddProjected: 
           <Bays {...p} />
         </>
       )}
+      {tab === 'about' && <FitNotes {...levels} />}
       {tab === 'proj' && <Projected {...p} />}
       {tab === 'opts' && (
         <div className="opts">
           <label><input type="checkbox" checked={fit.fit.options.factor_reload} onChange={(e) => onChange(patchFit(fit, { options: { ...fit.fit.options, factor_reload: e.target.checked } }))} /> {t('factor in reload time')}</label>
           <label>{t('default spool-up')} <input type="range" min={0} max={1} step={0.05} value={fit.fit.options.spool} onChange={(e) => onChange(patchFit(fit, { options: { ...fit.fit.options, spool: +e.target.value } }))} /> {(fit.fit.options.spool * 100).toFixed(0)}%</label>
           <label>{t('reactive armor hardener')} <select value={fit.fit.options.rah} onChange={(e) => onChange(patchFit(fit, { options: { ...fit.fit.options, rah: e.target.value as 'adapt' | 'disable' } }))}><option value="adapt">{t('adapt to damage pattern')}</option><option value="disable">{t('unadapted')}</option></select></label>
-          <label>{t('notes')}<textarea value={fit.notes ?? ''} onChange={(e) => onChange({ ...fit, notes: e.target.value })} /></label>
         </div>
       )}
     </div>

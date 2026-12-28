@@ -23,7 +23,7 @@ describe('store/library (IndexedDB v2)', () => {
     const idb = new IDBFactory();
     const a = await indexedDbBackend(idb, 't1');
     expect(await a.load()).toBeNull();
-    await a.write([fit('x'), fit('y')], [], index({ characters: { c1: { id: 'c1', name: 'Me', default_level: 4, levels: { 3300: 5 } } }, folders: ['PvP'] }));
+    await a.write([fit('x'), fit('y')], [], index({ characters: { c1: { id: 'c1', name: 'Me', default_level: 4, levels: { 3300: 5 } } }, folders: ['PvP'], folder_info: { PvP: { format: 'exfa/folder@1', notes: 'small gangs' } } }));
     await a.write([fit('x', 'renamed')], ['y'], null);
     const b = await indexedDbBackend(idb, 't1');
     const l = await b.load();
@@ -31,6 +31,11 @@ describe('store/library (IndexedDB v2)', () => {
     expect(l!.fits.x.name).toBe('renamed');
     expect(l!.characters.c1.levels).toEqual({ 3300: 5 });
     expect(l!.folders).toEqual(['PvP']);
+    expect(l!.folder_info!.PvP.notes).toBe('small gangs');
+    const s = new MemStorage(), described = { ...lib({}), folder_info: l!.folder_info, series: {} };
+    await localStorageBackend(s).write([], [], storedPart(described));
+    expect((await localStorageBackend(s).load())!.folder_info).toEqual(l!.folder_info);
+    expect(diffLibrary(storedPart(lib({})), storedPart(described)).index?.folder_info).toEqual(l!.folder_info);
   });
   it('web.unit.store-idb-v1-migration: documents stored as v1 flat fits migrate to docs on first open, old stores kept as backup', async () => {
     const idb = new IDBFactory();

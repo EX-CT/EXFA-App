@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "desktop_state",
-  "description": "What the user is looking at in the EXFA Desktop app: the open fit (id, name, EFT text, the selected module), the fits and series of the library, and how your co-pilot session stands (what the user chose or wrote). Look here first when the user says \"this fit\" or \"my fit\".",
+  "description": "What the user is looking at in the EXFA Desktop app: the open fit (id, name, variant, notes, EFT text, the selected module), the collections, sets and fits of the library, and how your co-pilot session stands (what the user chose or wrote). Look here first when the user says \"this fit\" or \"my fit\".",
   "type": "object",
   "properties": {}
 }

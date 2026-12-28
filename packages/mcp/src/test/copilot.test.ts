@@ -20,7 +20,7 @@ function app(problem?: string) {
   const write = () => {
     const doc = seen.at(-1);
     writeFileSync(join(library, ".exfa", "desktop.json"), JSON.stringify({
-      format: "exfa/desktop@1", pid: process.pid, fit: { id: "a", name: "Mine", ship: "Rifter" }, fits: [{ id: "a", name: "Mine" }, { id: "b", name: "Twin" }, { id: "c", name: "Twin" }], series: [],
+      format: "exfa/desktop@1", pid: process.pid, fit: { id: "a", name: "Mine", ship: "Rifter", variant: "v", variant_name: "Budget" }, fits: [{ id: "a", name: "Mine", variants: [{ id: "v", name: "Budget" }] }, { id: "b", name: "Twin" }, { id: "c", name: "Twin" }], collections: [],
       problem: problem && doc ? { call: doc.id, text: problem } : null,
       copilot: doc && !problem ? { session: doc.session, call: doc.id, original: { numbers: { dps: 1 }, problems: [] }, options: doc.options.map((o: any) => ({ ...o, numbers: { dps: 2 }, problems: ["too much CPU"] })), failed: [], showing: "A", ...say } : null,
     }));
@@ -81,6 +81,20 @@ test("mcp.copilot.ask: waits for a choice or a message, and tells each message o
     desktop.say.done = null;
     await own.step({ goal: "H", ship: 587, restart: true });
     assert.deepEqual([desktop.seen.at(-1).ship, desktop.seen.at(-1).fit, desktop.seen.at(-1).session === desktop.seen[0].session], [587, undefined, false]);
+  } finally {
+    desktop.stop();
+  }
+});
+
+test("mcp.copilot.variants: what the user has open, or the one that is named; a fit by name is its main", async () => {
+  const desktop = app();
+  try {
+    const begun = async (input: { fit?: string; variant?: string }) => {
+      await new Copilot(ctx, desktop.library).step({ goal: "G", ...input });
+      return [desktop.seen.at(-1).fit, desktop.seen.at(-1).variant];
+    };
+    assert.deepEqual([await begun({}), await begun({ fit: "Mine" }), await begun({ fit: "a", variant: "Budget" })], [["a", "v"], ["a", undefined], ["a", "v"]]);
+    await assert.rejects(begun({ fit: "b", variant: "Budget" }), /no variant Budget/);
   } finally {
     desktop.stop();
   }

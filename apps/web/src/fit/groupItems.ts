@@ -1,5 +1,6 @@
 // What a fit can do to other ships, read from the dataset: which of its items a `project` relation can select, which
 // side they are meant for, and the relation a click on "add" should start with (docs/27 §6).
+import { referencedFit } from '@exfa/format';
 import type { Dataset } from '../data/dataset';
 import { uid, type FitDoc, type Group, type GroupActor, type GroupRelation, type Library } from './model';
 
@@ -52,7 +53,7 @@ export function draftRelation(ds: Dataset, lib: Library, group: Group, source: G
   if (draft === 'command') return { ...base, kind: 'command', targets: others.map((a) => a.id) };
   const targets = [others[0].id];
   if (draft === 'attack') return { ...base, kind: 'attack', targets };
-  const items = sourceItems(ds, lib.fits[source.fit_id]).filter((i) => i.use === draft);
+  const items = sourceItems(ds, referencedFit(lib, source.fit_id, source.variant_id)).filter((i) => i.use === draft);
   if (!items.length) return null;
   const area = items.every((i) => i.area);
   return { ...base, kind: 'project', targets: area ? others.map((a) => a.id) : targets, source_item_ids: items.map((i) => i.id), ...(area ? { area } : {}) };

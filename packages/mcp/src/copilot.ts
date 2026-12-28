@@ -24,6 +24,7 @@ const Change = z.discriminatedUnion("op", [
 export const stepInputShape = {
   goal: z.string().optional().describe("what you are after, in one sentence and in the user's language; needed when you begin"),
   fit: z.string().optional().describe("id or name of a fit in the library, when you begin (default: the one the user has open)"),
+  variant: z.string().optional().describe("id or name of a variant of `fit`, when you begin (default: its main; without `fit`, what the user has open)"),
   ship: Item.optional().describe("instead of `fit`: a hull, to build a fit from nothing"),
   restart: z.boolean().optional().describe("give up what is on screen and begin again"),
   options: z.array(z.object({
@@ -138,8 +139,14 @@ export class Copilot {
       else {
         const named = (state.fits as any[]).filter((f) => f.id === input.fit || f.name === input.fit);
         if (input.fit !== undefined && named.length !== 1) throw codedError("NOT_FOUND", named.length ? `${named.length} fits are called ${input.fit}, use an id` : `there is no fit ${input.fit} in the library`);
-        doc.fit = input.fit === undefined ? state.fit?.id : named[0].id;
-        if (!doc.fit) throw codedError("BAD_REQUEST", "the user has no fit open; name one in `fit`, or a hull in `ship`");
+        const fit = input.fit === undefined ? state.fit : named[0];
+        if (!fit) throw codedError("BAD_REQUEST", "the user has no fit open; name one in `fit`, or a hull in `ship`");
+        doc.fit = fit.id;
+        if (input.variant !== undefined) {
+          const own = (fit.variants ?? []).filter((v: any) => v.id === input.variant || v.name === input.variant);
+          if (own.length !== 1) throw codedError("NOT_FOUND", own.length ? `${own.length} variants of ${fit.name} are called ${input.variant}, use an id` : `${fit.name} has no variant ${input.variant}`);
+          doc.variant = own[0].id;
+        } else if (input.fit === undefined && fit.variant) doc.variant = fit.variant;
       }
       this.doc = doc;
       this.heard = 0;
@@ -184,7 +191,7 @@ export function describe(r: any): string {
   const lines: string[] = [];
   if (r.done) {
     lines.push(r.done.what === "kept" ? `The user kept option ${r.done.option}. It is in the fit now.` : r.done.what === "taken" ? `The user took over from option ${r.done.option} and goes on alone.`
-      : r.done.what === "saved" ? "The user saved all options as new versions in the fit's series; the original is unchanged." : "The user kept the original. Nothing was changed.");
+      : r.done.what === "saved" ? "The user saved all options as variants of the fit; the original is unchanged." : "The user kept the original. Nothing was changed.");
   } else if (r.waiting) lines.push("The user has not chosen yet. Call copilot_ask again with the same text to go on waiting, or carry on in the chat.");
   for (const m of r.messages ?? []) lines.push(`The user says: ${m}`);
   for (const f of r.failed ?? []) lines.push(`step ${f.step} did not work: ${f.problems.join("; ")}`);

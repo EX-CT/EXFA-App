@@ -5,21 +5,25 @@ import type { Dataset } from '../data/dataset';
 import { engineBatch, type Engine, type FitStats } from '../engine/adapter';
 import { compareTable } from '../fit/metrics';
 import { requestFor, type Library } from '../fit/model';
+import { fitOfKey, fitTitle, keysOf, splitKey } from '../fit/levels';
 import { t } from '../i18n';
 import { fmt } from './common';
 
 const sign = (v: number | null, d: number) => (v == null || v === 0 ? '' : `${v > 0 ? '+' : '−'}${fmt(Math.abs(v), d)}`);
 
-export function Compare({ ds, lib, activeId, engine, onOpen }: { ds: Dataset; lib: Library; activeId: string | null; engine: Engine | null; onOpen: (id: string) => void }) {
+/** Fits and variants are named by `fitKey`. `chosen` is what somebody asked to compare. */
+export function Compare({ ds, lib, chosen, activeId, engine, onOpen }: { ds: Dataset; lib: Library; chosen?: string[] | null; activeId: string | null; engine: Engine | null; onOpen: (id: string) => void }) {
   const all = Object.values(lib.fits);
   const [sel, setSel] = useState<string[]>(() => {
-    const act = activeId && lib.fits[activeId];
+    if (chosen) return chosen;
+    const act = activeId && fitOfKey(lib, activeId);
     const grp = act ? ds.type(act.fit.ship.type_id)?.group : null;
-    const same = all.filter((f) => f.id !== activeId && ds.type(f.fit.ship.type_id)?.group === grp).slice(0, 3).map((f) => f.id);
-    return [...(act ? [act.id] : []), ...same];
+    const same = all.filter((f) => f.id !== (act && act.id) && ds.type(f.fit.ship.type_id)?.group === grp).slice(0, 3).map((f) => f.id);
+    return [...(act ? [activeId!] : []), ...same];
   });
-  const ids = sel.filter((id) => lib.fits[id]);
-  const reqs = useMemo(() => ids.map((id) => requestFor(lib, lib.fits[id])), [ids.join(','), lib]); // eslint-disable-line react-hooks/exhaustive-deps
+  const found = useMemo(() => sel.map((id) => [id, fitOfKey(lib, id)] as const).flatMap(([id, doc]) => (doc ? [{ id, doc }] : [])), [sel, lib]);
+  const ids = found.map(({ id }) => id);
+  const reqs = useMemo(() => found.map(({ doc }) => requestFor(lib, doc)), [ids.join(','), lib]); // eslint-disable-line react-hooks/exhaustive-deps
   const key = JSON.stringify(reqs);
   const [res, setRes] = useState<{ key: string; stats: (FitStats | null)[]; errors: string[]; ms: number; via: 'batch' | 'calc' } | null>(null);
   useEffect(() => {
@@ -28,7 +32,7 @@ export function Compare({ ds, lib, activeId, engine, onOpen }: { ds: Dataset; li
     const t0 = performance.now();
     // one engine `batch` call (docs/23) when the backend has it, else one calc per fit
     const viaBatch = async (): Promise<[FitStats | null, string][] | null> => {
-      const b = await engineBatch(engine, { batch_version: 1, fits: reqs.map((fit, i) => ({ fit, label: lib.fits[ids[i]].name })) });
+      const b = await engineBatch(engine, { batch_version: 1, fits: reqs.map((fit, i) => ({ fit, label: found[i].doc.name })) });
       if (!b) return null;
       const out: [FitStats | null, string][] = reqs.map(() => [null, 'no result']);
       for (const r of b.results ?? []) out[r.index] = r.error ? [null, `${r.error.code}: ${r.error.message}`] : [r.stats ?? null, ''];
@@ -40,7 +44,7 @@ export function Compare({ ds, lib, activeId, engine, onOpen }: { ds: Dataset; li
       if (!alive) return;
       const v = { key, stats: out.map((o) => o[0]), errors: out.map((o) => o[1] || (o[0]?.error ? `${o[0].error.code}: ${o[0].error.message}` : '')), ms: performance.now() - t0, via: b ? 'batch' as const : 'calc' as const };
       setRes(v);
-      (window as any).__lastCompare = { via: v.via, fits: ids.map((id) => lib.fits[id].name), rows: compareTable(v.stats).map((r) => ({ key: r.metric.key, values: r.values, best: r.best })) };
+      (window as any).__lastCompare = { via: v.via, fits: found.map(({ doc }) => doc.name), rows: compareTable(v.stats).map((r) => ({ key: r.metric.key, values: r.values, best: r.best })) };
     });
     return () => { alive = false; };
   }, [key, engine]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -52,14 +56,14 @@ export function Compare({ ds, lib, activeId, engine, onOpen }: { ds: Dataset; li
     <div className="compare">
       <details open={ids.length < 2}>
         <summary>{t('Fits to compare')} ({ids.length})</summary>
-        <ul className="cmp-pick">{all.map((f) => (
-          <li key={f.id}><label><input type="checkbox" className="cmp-fit" data-fit={f.name} checked={sel.includes(f.id)} onChange={() => toggle(f.id)} /> {f.name} <span className="muted">{ds.name(f.fit.ship.type_id)}</span></label></li>
-        ))}</ul>
+        <ul className="cmp-pick">{all.flatMap((f) => keysOf(f).map((key) => { const own = splitKey(key).variant_id; return (
+          <li key={key} className={own ? 'cmp-variant' : ''}><label><input type="checkbox" className="cmp-fit" data-fit={fitTitle(f, own)} checked={sel.includes(key)} onChange={() => toggle(key)} /> {fitTitle(f, own)} {!own && <span className="muted">{ds.name(f.fit.ship.type_id)}</span>}</label></li>
+        ); }))}</ul>
       </details>
       {ids.length < 2 ? <p className="muted">{t('Pick two or more fits.')}</p> : !cur ? <p className="muted">{t('engine computing…')}</p> : (
         <table className="grid small cmp-table">
           <thead><tr><th>{t('Metric')}</th>{ids.map((id, i) => (
-            <th key={id} className="num"><a href="#" title={t('open this fit')} onClick={(e) => { e.preventDefault(); onOpen(id); }}>{lib.fits[id].name}</a>
+            <th key={id} className="num"><a href="#" title={t('open this fit')} onClick={(e) => { e.preventDefault(); onOpen(id); }}>{found[i].doc.name}</a>
               {i > 0 && <button className="tiny" title={t('make this the baseline')} onClick={() => move(id)}>{t('Base')}</button>}
               {cur.errors[i] && <div className="error small">{cur.errors[i]}</div>}</th>
           ))}</tr></thead>

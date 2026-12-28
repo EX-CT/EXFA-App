@@ -12,6 +12,10 @@
       "description": "id or name of a fit in the library, when you begin (default: the one the user has open)",
       "type": "string"
     },
+    "variant": {
+      "description": "id or name of a variant of `fit`, when you begin (default: its main; without `fit`, what the user has open)",
+      "type": "string"
+    },
     "ship": {
       "description": "instead of `fit`: a hull, to build a fit from nothing",
       "anyOf": [

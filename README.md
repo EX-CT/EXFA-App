@@ -38,8 +38,8 @@ all computation runs locally in a Web Worker (Rust→WASM).
   EXFA-Data `prices-*` snapshot hourly and injects it into the live engine session (status shown
   in the price box). Local "my price" overrides on top.
 * **中文界面** toggle, mutaplasmid mutations, projected/fleet/environment effects — and an
-  `@exfa/format` v1 library: nested folders, tags, fleets with roles, per-fit branches +
-  version history, module alternatives, `.exfa.json` / `.zip` / folder import & export.
+  `@exfa/format` v1 library: collections and sets, fits with variants, versions and
+  notes, alternatives for single items, tags, fleets with roles, `.exfa.json` / `.zip` / folder import & export.
 
 ## Components
 

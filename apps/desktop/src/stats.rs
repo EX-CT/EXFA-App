@@ -1,11 +1,17 @@
 //! One calculation, and its result as text for the screen.
-use crate::{lang::{self, t, Lang}, tf};
-use exfa_format::{resolve, Library};
+use crate::{lang::{self, t, Lang}, levels::Key, tf};
+use exfa_format::{resolve_with_options, Library, ResolveOptions};
 use serde_json::Value;
 
-/// The engine request for a fit of the library. Fast; the calculation itself can then run in the background.
+/// The engine request for a fit of the library, as its main has it.
 pub fn request(library: &Library, fit: &str) -> Result<String, String> {
-    let mut request = resolve(library, fit).map_err(|error| error.message)?;
+    request_of(library, &Key::main(fit))
+}
+
+/// The same for the main or a variant. Fast; the calculation itself can then run in the background.
+pub fn request_of(library: &Library, key: &Key) -> Result<String, String> {
+    let options = ResolveOptions { variant: key.variant.clone(), ..Default::default() };
+    let mut request = resolve_with_options(library, &key.fit, options).map_err(|error| error.message)?;
     request["options"]["price"] = Value::Bool(true);
     Ok(request.to_string())
 }

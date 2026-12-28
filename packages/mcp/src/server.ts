@@ -1016,13 +1016,13 @@ export function createServer(ctx: ServerDeps): McpServer {
       {
         title: "What the user has open",
         description:
-          "What the user is looking at in the EXFA Desktop app: the open fit (id, name, EFT text, the selected module), the fits and series of the library, and how your co-pilot session stands (what the user chose or wrote). Look here first when the user says \"this fit\" or \"my fit\".",
+          "What the user is looking at in the EXFA Desktop app: the open fit (id, name, variant, notes, EFT text, the selected module), the collections, sets and fits of the library, and how your co-pilot session stands (what the user chose or wrote). Look here first when the user says \"this fit\" or \"my fit\".",
         inputSchema: {},
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       },
       wrap(async () => {
         const r = copilot.state();
-        const lines = [r.fit ? `open: ${r.fit.name} (${r.fit.ship}, id ${r.fit.id})${r.fit.selected ? `, selected: ${r.fit.selected.name}` : ""}\n${r.fit.eft ?? ""}` : "no fit is open", `${r.fits.length} fits, ${r.series.length} series in the library`];
+        const lines = [r.fit ? `open: ${r.fit.name}${r.fit.variant ? `, variant ${r.fit.variant_name}` : ""} (${r.fit.ship}, id ${r.fit.id})${r.fit.selected ? `, selected: ${r.fit.selected.name}` : ""}\n${r.fit.warning ? `WARNING of the author: ${r.fit.warning}\n` : ""}${r.fit.eft ?? ""}` : "no fit is open", `${r.fits.length} fits, ${(r.collections ?? []).length} collections in the library`];
         if (r.copilot) lines.push(describe(r.copilot));
         return ok(r, lines.join("\n"));
       }),
@@ -1046,7 +1046,7 @@ export function createServer(ctx: ServerDeps): McpServer {
       {
         title: "Let the user choose",
         description:
-          "Ask the user which version of the co-pilot session to keep, and wait for it. They see all options with their numbers and can keep one, keep the original, save all to the series, take over, or write back. A message means they want something else: answer it with copilot_step and ask again.",
+          "Ask the user which version of the co-pilot session to keep, and wait for it. They see all options with their numbers and can keep one, keep the original, save all as variants, take over, or write back. A message means they want something else: answer it with copilot_step and ask again.",
         inputSchema: askInputShape,
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       },

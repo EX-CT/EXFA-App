@@ -1,5 +1,6 @@
 import { uid, type DamagePattern, type FitDoc, type Library, type Scenario, type TargetProfile } from '../fit/model';
 import { useState } from 'react';
+import { fitKey, fitTitle, keysOf, splitKey } from '../fit/levels';
 import { t } from '../i18n';
 const tr = t;
 
@@ -10,9 +11,9 @@ const DRONE_MODE = ['auto', 'follow_attacker', 'follow_target'] as const;
 /** One-line summary of a scenario's params for the list row. */
 function scenarioSummary(lib: Library, s: Scenario): string {
   const p = s.params ?? {};
-  const tt = s.target as { profile_id?: string; fit_id?: string };
+  const tt = s.target as { profile_id?: string; fit_id?: string; variant_id?: string };
   const tgt = tt.profile_id != null ? lib.target_profiles[tt.profile_id]?.name ?? tt.profile_id
-    : tt.fit_id != null ? lib.fits[tt.fit_id]?.name ?? tt.fit_id : tr('inline values');
+    : tt.fit_id != null ? (lib.fits[tt.fit_id] ? fitTitle(lib.fits[tt.fit_id], tt.variant_id) : tt.fit_id) : tr('inline values');
   const bits = [tgt];
   if (p.distance_m != null) bits.push(`${(+p.distance_m / 1000).toLocaleString()} km`);
   if (p.tgt_speed_mps != null) bits.push(`${p.tgt_speed_mps} m/s`); else if (p.tgt_speed_pct != null) bits.push(`${p.tgt_speed_pct}%`);
@@ -26,9 +27,9 @@ function ScenarioEditor({ lib, s, save }: { lib: Library; s: Scenario; save: (s:
   const setP = (patch: Partial<NonNullable<Scenario['params']>>) => save({ ...s, params: { ...p, ...patch } });
   const setT = (target: Scenario['target']) => save({ ...s, target });
   const setS = (patch: Partial<NonNullable<Scenario['settings']>>) => save({ ...s, settings: { ...s.settings, ...patch } });
-  const tgt = s.target as { profile_id?: string; fit_id?: string; resist_mode?: 'auto'; profile?: Omit<TargetProfile, 'id' | 'name' | 'builtin'> };
+  const tgt = s.target as { profile_id?: string; fit_id?: string; variant_id?: string; resist_mode?: 'auto'; profile?: Omit<TargetProfile, 'id' | 'name' | 'builtin'> };
   const kind = tgt.fit_id != null ? 'fit' : tgt.profile != null ? 'inline' : 'profile';
-  const tFit = tgt.fit_id ?? '';
+  const tFit = fitKey(tgt.fit_id ?? '', tgt.variant_id);
   const tProf = tgt.profile_id ?? 'frigate';
   const inProf = tgt.profile ?? { em: 0, thermal: 0, kinetic: 0, explosive: 0, signature_radius: null, max_velocity: null, radius: null, hp: null };
   const fits = Object.values(lib.fits);
@@ -52,10 +53,10 @@ function ScenarioEditor({ lib, s, save }: { lib: Library; s: Scenario; save: (s:
         {Object.values(lib.target_profiles).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
       </select>}
       {kind === 'fit' && <>
-        <select className="scn-target" value={tFit} onChange={(e) => setT({ fit_id: e.target.value, resist_mode: tgt.resist_mode ?? 'auto' })}>
-          {fits.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+        <select className="scn-target" value={tFit} onChange={(e) => setT({ ...splitKey(e.target.value), resist_mode: tgt.resist_mode ?? 'auto' })}>
+          {fits.flatMap((f) => keysOf(f).map((key) => <option key={key} value={key}>{fitTitle(f, splitKey(key).variant_id)}</option>))}
         </select>
-        <label>{t('resists')} <select value={tgt.resist_mode ?? 'auto'} onChange={(e) => setT({ fit_id: tFit, resist_mode: e.target.value as 'auto' })}>
+        <label>{t('resists')} <select value={tgt.resist_mode ?? 'auto'} onChange={(e) => setT({ ...splitKey(tFit), resist_mode: e.target.value as 'auto' })}>
           {RESIST_MODE.map((m) => <option key={m} value={m}>{t(m)}</option>)}
         </select></label>
       </>}

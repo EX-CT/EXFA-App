@@ -7,7 +7,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { applyBranch, scenarioRequest, type Scenario } from '@exfa/format';
 import type { Engine, FitStats, GraphRequest, GraphResult, GraphSpecs } from '../engine/adapter';
-import { requestFor, type Library } from '../fit/model';
+import { fitTitle } from '../fit/levels';
+import { requestFor, type FitDoc, type Library } from '../fit/model';
 import { LineChart, type ChartSeries } from './common';
 
 const KINDS = [
@@ -120,10 +121,12 @@ async function svgToPng(svg: SVGSVGElement, name: string) {
   a.href = cv.toDataURL('image/png'); a.download = name; a.click();
 }
 
-export function Graphs({ st, engine, request, engineReady, lib, fitId }: {
+export function Graphs({ st, engine, request, engineReady, lib, fitId, fit, variant }: {
   st: FitStats | null;
   engine?: Engine | null; request?: Record<string, unknown> | null; engineReady?: number;
   lib?: Library; fitId?: string;
+  /** What is open of the fit `fitId`: its main or a variant. */
+  fit?: FitDoc; variant?: string | null;
 }) {
   const [k, setK] = useState<K>('dps');
   const [axis, setAxis] = useState<Record<K, string>>({} as Record<K, string>);
@@ -157,17 +160,17 @@ export function Graphs({ st, engine, request, engineReady, lib, fitId }: {
   const fitEntries = useMemo<FitSrc[]>(() => {
     if (!lib) return request ? [{ key: '', name: 'fit', req: request }] : [];
     const out: FitSrc[] = [];
-    const add = (id: string) => {
-      const doc = lib.fits[id];
+    const add = (id: string, open?: FitDoc) => {
+      const doc = open ?? lib.fits[id];
       if (!doc) return;
-      out.push({ key: id, name: doc.name, req: requestFor(lib, doc) });
-      for (const b of doc.branches ?? []) out.push({ key: `${id}@${b.id}`, name: `${doc.name} ▸ ${b.name}`, req: requestFor(lib, applyBranch(doc, b.id)) });
+      out.push({ key: id, name: fitTitle(doc, open && variant), req: requestFor(lib, doc) });
+      for (const b of doc.branches ?? []) out.push({ key: `${id}@${b.id}`, name: `${fitTitle(doc, open && variant)} ▸ ${b.name}`, req: requestFor(lib, applyBranch(doc, b.id)) });
     };
-    if (fitId) add(fitId);
+    if (fitId) add(fitId, fit);
     for (const id of Object.keys(lib.fits)) if (id !== fitId) add(id);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lib, request, fitId]);
+  }, [lib, request, fitId, fit, variant]);
   const fits = fitEntries.filter((f) => (fitSel.length ? fitSel : [fitEntries[0]?.key]).includes(f.key));
 
   const scenarios = useMemo<ScnSrc[]>(() => {

@@ -1,7 +1,7 @@
 //! Co-pilot: the workbench with an agent in the place of the market. What the agent does is played on a draft, one step at a time;
 //! the user looks at the versions and decides.
 use super::{dock::changed, history::change_lines, *};
-use crate::{compare::{metric, Metric, METRICS}, copilot::{self, Marks, Session, ORIGINAL}, diff};
+use crate::{compare::{metric, Metric, METRICS}, copilot::{self, Marks, Session, ORIGINAL}, diff, levels::{self, Text}};
 use gpui_kit::component::{input::Input, scroll::ScrollableElement};
 use serde_json::json;
 use std::{cell::{Cell, RefCell}, time::{Instant, SystemTime}};
@@ -11,7 +11,7 @@ use std::{cell::{Cell, RefCell}, time::{Instant, SystemTime}};
 pub enum Done {
     Kept(String),
     Original,
-    /// All versions went into the series.
+    /// All versions became variants of the fit.
     Saved,
     /// The user goes on alone from this version.
     Taken(String),
@@ -132,11 +132,11 @@ impl Main {
 
     /// Brings the fit the agent works on into the middle.
     pub(super) fn open_session_fit(&mut self, cx: &mut Context<Self>) {
-        self.series = None;
-        let Some(id) = self.pilot.session.as_ref().map(|session| session.base.id.clone()).filter(|id| self.fit.as_ref() != Some(id) && self.store.library.fits.contains_key(id)) else { return };
+        self.place = None;
+        let Some(key) = self.pilot.session.as_ref().map(|session| session.key()).filter(|key| self.key().as_ref() != Some(key) && self.store.library.fits.contains_key(&key.fit)) else { return };
         let (window, this) = (self.window, cx.entity());
         cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| this.update(cx, |this, cx| this.open_fit(id, window, cx)));
+            let _ = window.update(cx, |_, window, cx| this.update(cx, |this, cx| this.open(key, window, cx)));
         });
     }
 
@@ -173,19 +173,25 @@ impl Main {
     pub(super) fn write_state(&self) {
         let library = &self.store.library;
         let newest = library.fits.values().filter_map(|fit| fit.modified.as_ref()).max();
-        let (pilot, open) = (&self.pilot, self.fit.as_ref().and_then(|id| library.fits.get(id)));
-        let key = format!("{:?} {:?} {:?} {:?} {newest:?} {} {} {} {} {:?} {} {} {} {:?} {:?}", self.mode, self.fit, self.series, self.picked, library.fits.len(), library.series.len(), lang::now().code(),
+        let (pilot, open) = (&self.pilot, self.document());
+        let key = format!("{:?} {:?} {:?} {:?} {newest:?} {} {} {} {} {:?} {} {} {} {:?} {:?}", self.mode, self.key(), self.place, self.picked, library.fits.len(), self.store.changes(), lang::now().code(),
             pilot.call, pilot.results.is_some(), pilot.showing, pilot.messages.len(), pilot.acting.is_some(), pilot.done, pilot.problem);
         if pilot.written.borrow().0 == key {
             return;
         }
-        let series: Vec<_> = library.series.values().map(|own| json!({
-            "id": own.id, "name": own.name, "notes": own.notes, "fits": own.members.iter().map(|member| json!({ "id": member.fit_id, "from": member.from, "note": member.note })).collect::<Vec<_>>(),
-        })).collect();
+        let place = |place: &exfa_format::Place| json!({ "folder": place.folder, "name": place.name, "notes": levels::word(place.info.as_ref().and_then(|info| info.notes.as_deref()), &place.info.as_ref().and_then(|info| info.i18n.clone()), "notes") });
+        let collections: Vec<_> = exfa_format::list_collections(library).collections.iter().map(|own| {
+            let mut answer = place(&own.place);
+            answer["sets"] = own.sets.iter().map(place).collect();
+            answer
+        }).collect();
+        let variants = |fit: &exfa_format::FitDocument| fit.variants.iter().map(|own| json!({ "id": own.id, "name": levels::part_name(fit, Some(&own.id)) })).collect::<Vec<_>>();
         let mut fits: Vec<_> = library.fits.values().collect();
         fits.sort_by(|left, right| right.modified.cmp(&left.modified));
-        let fits: Vec<_> = fits.iter().take(300).map(|fit| json!({ "id": fit.id, "name": fit.name, "ship": catalog::english_name(fit.fit.ship.type_id) })).collect();
-        let picked = open.zip(self.picked).and_then(|(open, picked)| model::item_at(&open.fit, picked)).map(|item| json!({ "type_id": item, "name": catalog::english_name(item) }));
+        let fits: Vec<_> = fits.iter().take(300).map(|fit| json!({
+            "id": fit.id, "name": levels::fit_name(fit), "ship": catalog::english_name(fit.fit.ship.type_id), "folder": fit.folder, "variants": variants(fit),
+        })).collect();
+        let picked = open.as_ref().zip(self.picked).and_then(|(open, picked)| model::item_at(&open.fit, picked)).map(|item| json!({ "type_id": item, "name": catalog::english_name(item) }));
         let session = pilot.session.as_ref().map(|session| {
             let mut answer = match &pilot.results { Some(results) => session.answer(results), None => json!({ "session": session.id }) };
             answer["showing"] = json!(pilot.showing);
@@ -203,8 +209,13 @@ impl Main {
         let state = json!({
             "format": "exfa/desktop@1", "pid": std::process::id(), "language": lang::now().code(),
             "mode": match self.mode { Mode::Workbench => "workbench", Mode::Copilot => "copilot", Mode::Show => "show" },
-            "fit": open.map(|open| json!({ "id": open.id, "name": open.name, "ship": catalog::english_name(open.fit.ship.type_id), "notes": open.notes, "eft": model::eft_text(library, &open.id).ok(), "selected": picked })),
-            "series_open": self.series, "fits": fits, "series": series, "copilot": session, "problem": pilot.problem.as_ref().map(|problem| json!({ "call": pilot.call, "text": problem })),
+            "fit": open.zip(self.key()).map(|(open, key)| json!({
+                "id": open.id, "name": levels::fit_name(&open), "ship": catalog::english_name(open.fit.ship.type_id), "folder": open.folder,
+                "notes": levels::fit_text(&open, Text::Notes), "warning": levels::fit_text(&open, Text::Warning),
+                "variant": key.variant, "variant_name": levels::part_name(&open, key.variant.as_deref()), "variant_notes": levels::part_text(&open, key.variant.as_deref(), Text::Notes),
+                "variants": variants(&open), "eft": model::eft_text(library, &key).ok(), "selected": picked,
+            })),
+            "folder_open": self.place, "fits": fits, "collections": collections, "copilot": session, "problem": pilot.problem.as_ref().map(|problem| json!({ "call": pilot.call, "text": problem })),
         }).to_string();
         if pilot.written.borrow().1 == state || copilot::write(&copilot::state_file(self.store.path()), &state).is_ok() {
             *pilot.written.borrow_mut() = (key, state);
@@ -217,13 +228,13 @@ impl Main {
         cx.notify();
     }
 
-    /// The user's decision. The agent's file goes away; its work is in the fit, in the series, or gone.
+    /// The user's decision. The agent's file goes away; its work is in the fit, in new variants of it, or gone.
     pub fn finish(&mut self, done: Done, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.pilot.open().cloned() else { return };
         self.take_names(cx);
         let known = self.store.library.fits.contains_key(&session.base.id);
         let steps = session.steps.len();
-        let mut open = session.base.id.clone();
+        let open = session.key();
         let notice = match &done {
             Done::Original => t("Nothing was changed", "什么都没有改").to_owned(),
             Done::Kept(option) | Done::Taken(option) => {
@@ -232,13 +243,12 @@ impl Main {
                 tf!("The fit is now “{}”. The one before is in its history", "配置现在是“{}”，之前那一版在历史里", session.name(option))
             }
             Done::Saved => {
-                let versions = session.options.iter().map(|option| (Some(option.name.clone()), session.fit(&option.key, steps).clone())).collect();
+                let versions = session.options.iter().map(|option| (option.name.clone(), session.fit(&option.key, steps).clone())).collect();
                 self.store.together(|store| {
                     if !known { store.put_fit(session.base.clone()) }
-                    if let Some(last) = store.add_versions(&session.base.id, versions).pop() { open = last; }
+                    store.add_variants(&open, versions);
                 });
-                open = session.base.id.clone();
-                t("All versions are in the series now, the original is unchanged", "几个版本都存进系列了，原来那套没有动").to_owned()
+                t("All of them are variants of this fit now, the original is unchanged", "几套都存成这个配置的变体了，原来那套没有动").to_owned()
             }
         };
         self.play_timer = Task::ready(());
@@ -247,8 +257,8 @@ impl Main {
         self.pilot.done = Some(done.clone());
         let _ = std::fs::remove_file(copilot::file(self.store.path()));
         self.pilot.time = None;
-        if self.store.library.fits.contains_key(&open) {
-            self.open_fit(open, window, cx);
+        if self.store.library.fits.contains_key(&open.fit) {
+            self.open(open, window, cx);
         }
         if done == Done::Saved {
             self.library_open = Some(true);
@@ -280,7 +290,7 @@ impl Main {
         let status = match (&pilot.done, pilot.acting, &session.ask) {
             (Some(Done::Kept(option)), ..) => tf!("you kept “{}”", "你用了“{}”", session.name(option)),
             (Some(Done::Original), ..) => t("you kept the original", "你留了原来的").to_owned(),
-            (Some(Done::Saved), ..) => t("saved to the series", "都存进系列了").to_owned(),
+            (Some(Done::Saved), ..) => t("saved as variants", "都存成变体了").to_owned(),
             (Some(Done::Taken(_)), ..) => t("you took over", "你接手了").to_owned(),
             (None, Some(_), _) => t("working…", "正在操作…").to_owned(),
             (None, None, Some(_)) => t("waiting for you", "等你选").to_owned(),
@@ -358,7 +368,7 @@ impl Main {
                 .child(clickable("keep", t("Keep this one", "就用这套")).px(px(10.)).h(px(22.)).flex().items_center().rounded(px(3.)).bg(colors::accent()).text_color(colors::bg()).font_weight(FontWeight::BOLD).hover(|style| style.bg(colors::accent2()))
                     .child(if is_original { t("Keep the original", "不改了，留原来的") } else { t("Keep this one", "就用这套") })
                     .on_click(cx.listener(move |this, _, window, cx| this.finish(if is_original { Done::Original } else { Done::Kept(showing.clone()) }, window, cx))))
-                .child(mini("save-versions", if session.options.len() > 1 { t("Save all to the series", "都存进系列") } else { t("Save as a new version", "另存成新版本") }).h(px(22.)).on_click(cx.listener(|this, _, window, cx| this.finish(Done::Saved, window, cx))))
+                .child(mini("save-versions", if session.options.len() > 1 { t("Save all as variants", "都存成变体") } else { t("Save as a variant", "另存成变体") }).h(px(22.)).on_click(cx.listener(|this, _, window, cx| this.finish(Done::Saved, window, cx))))
                 .when(!is_original, |view| view.child(mini("take-over", t("Take over", "我来接着改")).h(px(22.)).on_click(cx.listener(move |this, _, window, cx| this.finish(Done::Taken(taken.clone()), window, cx))))))
     }
 

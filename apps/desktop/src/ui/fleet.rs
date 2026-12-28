@@ -20,7 +20,7 @@ impl Main {
         let group = exfa_format::new_group(Some(t("New fleet", "新舰队")), None);
         let id = group.id.clone();
         self.store.put_group(group);
-        self.series = None;
+        self.place = None;
         self.library_open = Some(true);
         self.open_fleet(id, window, cx);
         self.changed(cx);
@@ -31,10 +31,10 @@ impl Main {
         self.changed(cx);
     }
 
-    pub(super) fn add_ship(&mut self, fit: &str, side: GroupSide, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn add_ship(&mut self, key: &Key, side: GroupSide, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.fleet.clone() else { return };
         let Some(mut group) = self.store.library.groups.get(&id).cloned() else { return };
-        fleet::add_actor(&mut group, &self.store.library, fit, side);
+        fleet::add_actor(&mut group, &self.store.library, key, side);
         self.store.put_group(group);
         self.changed(cx);
         self.list_distances(window, cx);
@@ -82,7 +82,7 @@ impl Main {
         };
         h_flex().size_full().items_start()
             .child(v_flex().flex_1().min_w_0().h_full()
-                .child(h_flex().w_full().flex_none().gap(px(6.)).px(px(6.)).py(px(4.)).child(div().w(px(200.)).child(Input::new(&self.fleet_name).xsmall()))
+                .child(h_flex().w_full().flex_none().gap(px(6.)).px(px(6.)).py(px(4.)).child(div().w(px(200.)).child(Input::new(self.line(What::FleetName)).xsmall()))
                     .child(div().flex_1().min_w_0().truncate().text_color(colors::dim()).child(t("Every fit in the library now has + Us and + Them", "左边每个配置后面有“+我方”“+对面”"))).child(self.share_buttons(PackageRootKind::Group, &group.id, cx)))
                 .child(div().id("fleet-body").w_full().flex_1().min_h_0().overflow_y_scrollbar().child(v_flex().w_full().gap(px(6.)).px(px(6.)).pb(px(6.))
                     .child(h_flex().w_full().items_start().gap(px(6.))
@@ -98,13 +98,15 @@ impl Main {
         let rows: Vec<_> = group.actors.iter().enumerate().filter(|(_, actor)| fleet::side(actor) == side).map(|(index, actor)| {
             let stats = ships.iter().find(|(id, _)| *id == actor.id).map(|(_, stats)| stats).filter(|stats| !stats.is_null());
             let number = |path: &str| stats.map_or("—".to_owned(), |stats| stats::text(stats::number(stats, path), 0));
-            let ship = self.store.library.fits.get(&actor.fit_id).map_or(0, |fit| fit.fit.ship.type_id);
+            let ship = fleet::fit_of(&self.store.library, actor).map_or(0, |fit| fit.fit.ship.type_id);
             let (group_id, removed, actor_id) = (group.id.clone(), group.id.clone(), actor.id.clone());
-            let open = actor.fit_id.clone();
+            let open = fleet::key_of(actor);
+            let variants = self.store.library.fits.get(&actor.fit_id).filter(|fit| !fit.variants.is_empty()).map(|fit| (fit, levels::keys(fit)));
             h_flex().id(("ship", index)).w_full().gap(px(5.)).py(px(2.)).child(picture(ship, 28., cx))
                 .child(v_flex().flex_1().min_w_0().line_height(px(14.))
                     .child(clickable(("ship-open", index), label(actor)).truncate().hover(|style| style.text_color(colors::accent2())).child(label(actor))
-                        .on_click(cx.listener(move |this, _, window, cx| this.open_fit(open.clone(), window, cx))))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open(open.clone(), window, cx))))
+                    .children(variants.map(|(fit, keys)| self.variant_choice(group, index, fit, keys, cx)))
                     .child(h_flex().flex_wrap().gap_x(px(8.)).text_size(px(10.)).text_color(colors::muted()).children([
                         tf!("{} DPS", "伤害 {}", number("/offense/total/dps/total")), tf!("{} EHP", "血量 {}", number("/defense/ehp/total")),
                         format!("{} m/s", number("/navigation/max_velocity")), tf!("Sig {} m", "信号 {} m", number("/navigation/signature_radius"))])))
@@ -118,6 +120,26 @@ impl Main {
         let color = side_color(side);
         v_flex().flex_1().min_w_0().px(px(6.)).py(px(4.)).rounded(px(3.)).bg(colors::panel2()).border_t_2().border_color(color)
             .child(div().text_color(color).font_weight(FontWeight::SEMIBOLD).child(title)).when(empty, |view| view.child(muted(t("No ships yet", "还没有船")))).children(rows)
+    }
+
+    /// Which one of the fit this ship flies.
+    fn variant_choice(&self, group: &Group, index: usize, fit: &exfa_format::FitDocument, keys: Vec<Key>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (id, now, main) = (group.id.clone(), group.actors[index].variant_id.clone(), cx.entity().downgrade());
+        let names: Vec<_> = keys.into_iter().map(|key| (levels::part_name(fit, key.variant.as_deref()).to_owned(), key)).collect();
+        let label = names.iter().find(|(_, key)| key.variant == now).map_or(t("Missing variant", "变体不见了").to_owned(), |(name, _)| name.clone());
+        Button::new(("ship-variant", index)).xsmall().ghost().dropdown_caret(true).label(label).dropdown_menu(move |menu, _, _| names.iter().fold(menu, |menu, (name, key)| {
+            let (id, key) = (id.clone(), key.clone());
+            choice(menu, &main, name.clone(), key.variant == now, move |this, _, cx| {
+                let title = levels::title(&this.store.library, &key);
+                let before = levels::title(&this.store.library, &Key { fit: key.fit.clone(), variant: this.store.library.groups.get(&id).and_then(|group| group.actors.get(index)?.variant_id.clone()) });
+                this.edit_fleet(&id, cx, |group| {
+                    let Some(actor) = group.actors.get_mut(index) else { return };
+                    // A label the user wrote stays; the one it got from the fit follows.
+                    if actor.label == before { actor.label = title; }
+                    actor.variant_id = key.variant.clone();
+                })
+            })
+        }))
     }
 
     fn relations_view(&self, group: &Group, cx: &mut Context<Self>) -> impl IntoElement {
@@ -180,7 +202,7 @@ impl Main {
         };
         // Which modules, drones and fighters a projection uses; none chosen means all that can be projected.
         let items = (relation.kind == GroupRelationKind::Project).then(|| {
-            let own = group.actors.iter().find(|actor| actor.id == relation.source).and_then(|actor| self.store.library.fits.get(&actor.fit_id)).map(fleet::items).unwrap_or_default();
+            let own = group.actors.iter().find(|actor| actor.id == relation.source).and_then(|actor| fleet::fit_of(&self.store.library, actor)).map(|fit| fleet::items(&fit)).unwrap_or_default();
             let chosen = relation.source_item_ids.clone();
             let label = if chosen.is_empty() { t("All modules", "全部装备").to_owned() } else { tf!("{} modules", "{} 件装备", chosen.len()) };
             let (id, main) = (id.clone(), main.clone());
