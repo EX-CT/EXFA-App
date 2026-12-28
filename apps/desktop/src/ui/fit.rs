@@ -147,10 +147,11 @@ impl Main {
         let next = states[(states.iter().position(|own| *own == state).unwrap_or(0) + 1) % states.len()].clone();
         let main = cx.entity().downgrade();
         let charge = module.charge_type_id.as_ref().copied();
+        let charge_width = if shown == columns().len() { 180. } else { 110. };
         let charge_menu = catalog::takes_charges(item).then(|| {
             let (id, main, rows) = (id.to_owned(), main.clone(), rows.clone());
             Button::new(("charge", index)).xsmall().ghost().text_color(if charge.is_some() { colors::fg() } else { colors::dim() })
-                .min_w_0().flex_shrink_1().child(div().min_w_0().truncate().child(charge.map_or(t("— no ammo —", "— 不装弹药 —").to_owned(), catalog::name))).dropdown_menu(move |menu, _, _| {
+                .child(div().max_w(px(charge_width - 28.)).truncate().child(charge.map_or(t("— no ammo —", "— 不装弹药 —").to_owned(), catalog::name))).dropdown_menu(move |menu, _, _| {
                     let load = |menu: PopupMenu, label: String, kind: Option<u64>| {
                         let (id, rows) = (id.clone(), rows.clone());
                         choice(menu, &main, label, charge == kind, move |this, _, cx| this.edit(&id, cx, |fit| for &index in &rows {
@@ -165,7 +166,6 @@ impl Main {
         let numbers = result.map(|result| numbers(result, &rows)).unwrap_or_default();
         let number_cells = || columns()[..shown].iter().zip(numbers).enumerate().map(|(column, ((_, width), text))| number_cell(*width, text).text_size(px(11.))
             .text_color(match column { 6 => colors::accent2(), 7 => colors::muted(), _ => colors::fg() })).collect::<Vec<_>>();
-        let charge_width = if shown == columns().len() { 180. } else { 110. };
         if let Some(marks) = marks {
             let mark = marks.module(module);
             let acting = marks.is_acting(module.id.as_ref());

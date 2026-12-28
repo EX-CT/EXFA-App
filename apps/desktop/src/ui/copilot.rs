@@ -321,7 +321,7 @@ impl Main {
             .when(!session.goal.is_empty(), |view| view.child(div().w_full().flex_none().px(px(10.)).py(px(8.)).border_b_1().border_color(colors::line()).text_size(px(13.)).line_height(px(18.)).child(session.goal.clone())))
             .child(div().id("steps").flex_1().min_h_0().w_full().overflow_y_scrollbar().child(v_flex().w_full().children(steps).children(said)
                 .children(pilot.problem.clone().map(|problem| div().px(px(10.)).py(px(6.)).text_color(colors::bad()).child(problem)))))
-            .when(open && pilot.played > 0, |view| view.child(self.choices(&session, cx)))
+            .when(open && pilot.played > 0 && pilot.played >= session.steps.len() && pilot.acting.is_none(), |view| view.child(self.choices(&session, cx)))
             .when(open, |view| view.child(h_flex().w_full().flex_none().gap(px(5.)).p(px(8.)).border_t_1().border_color(colors::line())
                 .child(div().flex_1().min_w_0().child(Input::new(&self.say).xsmall())).child(mini("say-it", t("Send", "发送")).on_click(cx.listener(|this, _, window, cx| this.send_message(window, cx))))))
             .into_any_element()
