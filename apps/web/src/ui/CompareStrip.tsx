@@ -3,7 +3,10 @@ import type { Dataset } from '../data/dataset';
 import type { PriceOverride } from '../data/prices';
 import type { Engine, FitStats } from '../engine/adapter';
 import { metric } from '../fit/metrics';
-import { applyAlternativeOption, applyMarketPick, requestFor, type FitDoc, type Library, type MarketMode, type MarketSelection } from '../fit/model';
+import { alternativeAt, choose, couldBe, optionName, reasonName, typeAt } from '../fit/alternatives';
+import { fitName, textOf } from '../fit/levels';
+import { applyMarketPick, requestFor, type FitDoc, type Library, type MarketMode, type MarketSelection } from '../fit/model';
+import { currentPicks } from '@exfa/format';
 import { applyEdits, characterScenarios, chargeScenarios, offlineScenarios, variationScenarios } from '../fit/whatif';
 import { t } from '../i18n';
 import { fmt, Tabs, TypeIcon } from './common';
@@ -11,7 +14,7 @@ import { VIOLATION_LABEL } from './Stats';
 
 export type StripTab = 'variations' | 'charges' | 'offline' | 'characters' | 'alternatives';
 type Category = 'propulsion' | 'weapons' | 'tank' | 'ewar' | 'capacitor' | 'general';
-interface StripScenario { id: string; name: string; fit: FitDoc; typeId: number }
+interface StripScenario { id: string; name: string; note?: string; current?: boolean; fit: FitDoc; typeId: number }
 interface CalcTarget { id: string; key: string; request: Record<string, unknown> }
 interface CalcJob {
   key: string; engine: Engine; request: Record<string, unknown>;
@@ -77,14 +80,6 @@ function category(ds: Dataset, id: number | null): Category | null {
   return 'general';
 }
 
-function selectedType(fit: FitDoc, sel: MarketSelection): number | null {
-  if (!sel) return null;
-  if (sel.list === 'modules') return fit.fit.modules[sel.index]?.type_id ?? null;
-  if (sel.list === 'drones') return fit.fit.drones[sel.index]?.type_id ?? null;
-  if (sel.list === 'fighters') return fit.fit.fighters[sel.index]?.type_id ?? null;
-  return fit.fit.cargo[sel.index]?.type_id ?? null;
-}
-
 function warningText(reason: string): string {
   const messages: Record<string, string> = {
     'select-same-slot': 'Select a same-slot module first.',
@@ -144,7 +139,7 @@ export function CompareStrip({ ds, fit, lib, engine, stats, sel, candidateId, mo
   /** Adds the row's type to the selected item's Alternative (spec: "+ 可替代"). */
   onAddAlternative?: (typeId: number) => void;
 }) {
-  const selectedId = fit ? selectedType(fit, sel) : null;
+  const selectedId = fit ? typeAt(fit, sel) : null;
   const currentCategory = category(ds, selectedId);
   const candidateCategory = category(ds, candidateId);
   const selectedModuleIndex = sel?.list === 'modules' ? sel.index : null;
@@ -186,7 +181,7 @@ export function CompareStrip({ ds, fit, lib, engine, stats, sel, candidateId, mo
         const next = applyEdits(ds, fit, s.edits);
         out.push({ id: s.id, name: s.label, fit: next, typeId: next.fit.modules[sel.index]?.type_id ?? selectedId ?? fit.fit.ship.type_id });
       }
-    } else if (tab === 'variations' && (sel?.list === 'drones' || sel?.list === 'fighters') && selectedId != null) {
+    } else if (tab === 'variations' && sel && sel.list !== 'modules' && sel.list !== 'cargo' && selectedId != null) {
       const variants = ds.variations(selectedId).filter((v) => v !== selectedId)
         .sort((a, b) => ds.metaLevel(a) - ds.metaLevel(b) || ds.name(a).localeCompare(ds.name(b)));
       for (const id of variants) {
@@ -197,12 +192,11 @@ export function CompareStrip({ ds, fit, lib, engine, stats, sel, candidateId, mo
       for (const s of chargeScenarios(ds, fit, sel.index)) out.push({ id: s.id, name: s.label, fit: applyEdits(ds, fit, s.edits), typeId: fit.fit.modules[sel.index]?.type_id ?? fit.fit.ship.type_id });
     } else if (tab === 'offline') {
       for (const s of offlineScenarios(ds, fit)) out.push({ id: s.id, name: s.label, fit: applyEdits(ds, fit, s.edits), typeId: fit.fit.modules[Number(s.id.slice(4))]?.type_id ?? fit.fit.ship.type_id });
-    } else if (tab === 'alternatives' && sel && sel.list !== 'fighters') {
-      const item = sel.list === 'modules' ? fit.fit.modules[sel.index] : sel.list === 'drones' ? fit.fit.drones[sel.index] : fit.fit.cargo[sel.index];
-      const alt = item?.alt_id ? fit.alternatives.find((a) => a.id === item.alt_id) : null;
-      alt?.options.forEach((opt, i) => {
-        const charge = opt.charge_type_id ? ` + ${ds.name(opt.charge_type_id)}` : '';
-        out.push({ id: `alt-${alt.id}-${i}`, name: `${ds.name(opt.type_id)}${charge}${opt.quantity != null ? ` ×${opt.quantity}` : ''}`, fit: applyAlternativeOption(fit, alt.id, i), typeId: opt.type_id });
+    } else if (tab === 'alternatives') {
+      const alt = alternativeAt(fit, sel), now = currentPicks(fit);
+      alt?.options.forEach((option, i) => {
+        const note = [option.reason ? reasonName(option.reason) : '', textOf(option, 'note')].filter(Boolean).join(' · ');
+        out.push({ id: `alt-${alt.id}-${i}`, name: optionName(ds, option), note, current: now[alt.id] === i, fit: choose(ds, fit, { [alt.id]: i }), typeId: option.type_id });
       });
     } else if (tab === 'characters') {
       for (const s of characterScenarios(Object.values(lib.characters), fit)) out.push({ id: s.id, name: s.label, fit: applyEdits(ds, fit, s.edits), typeId: fit.fit.ship.type_id });
@@ -294,7 +288,7 @@ export function CompareStrip({ ds, fit, lib, engine, stats, sel, candidateId, mo
             })}<th>{t('Apply')}</th></tr></thead>
             <tbody>
               <tr className="strip-base">
-                <td><span className="strip-name"><TypeIcon id={baselineIcon} size={16} /><b>{fit.name}</b></span></td>
+                <td><span className="strip-name"><TypeIcon id={baselineIcon} size={16} /><b>{fitName(fit)}</b></span></td>
                 {renderValues(baseline, 'baseline')}<td></td>
               </tr>
               {candidateId != null && candidate && (() => {
@@ -306,7 +300,7 @@ export function CompareStrip({ ds, fit, lib, engine, stats, sel, candidateId, mo
                   <td><span className="strip-name"><TypeIcon id={candidateId} size={16} /><b>{name}</b><small>{t('Candidate')}</small></span>
                     {(err || status.title) && <span className="strip-tooltip">{err || status.title}</span>}</td>
                   {renderValues(st, 'candidate')}<td><button className="tiny" disabled={!!err} onClick={() => onMarketApply(candidateId)}>{t('Apply')}</button>
-                    {onAddAlternative && sel && sel.list !== 'fighters' && <button className="tiny alt-add" title={t('add this type to the selected item’s alternatives')} onClick={() => onAddAlternative(candidateId)}>+{t('可替代')}</button>}</td>
+                    {onAddAlternative && couldBe(ds, fit, sel, candidateId) && <button className="tiny alt-add" title={t('add this type to the selected item’s alternatives')} onClick={() => onAddAlternative(candidateId)}>+ {t('Alternative')}</button>}</td>
                 </tr>;
               })()}
               {scenarios.map((s) => {
@@ -314,10 +308,10 @@ export function CompareStrip({ ds, fit, lib, engine, stats, sel, candidateId, mo
                 const status = rowStatus(st);
                 const err = st?.error ? `${st.error.code}: ${st.error.message}` : '';
                 return <tr key={s.id} className={`strip-variant ${status.className}${err ? ' strip-error' : ''}`} title={err || status.title}>
-                  <td><span className="strip-name"><TypeIcon id={s.typeId} size={16} /><span>{s.name}</span></span>
+                  <td><span className="strip-name"><TypeIcon id={s.typeId} size={16} /><span>{s.name}</span>{s.note && <small>{s.note}</small>}</span>
                     {(err || status.title) && <span className="strip-tooltip">{err || status.title}</span>}</td>
-                  {renderValues(st, 'variant')}<td><button className="tiny" disabled={!st || !!st.error} onClick={() => onApplyFit(s.fit, s.name)}>{tab === 'alternatives' ? t('切换') : t('Apply')}</button>
-                    {onAddAlternative && tab !== 'alternatives' && sel && sel.list !== 'fighters' && <button className="tiny alt-add" title={t('add this type to the selected item’s alternatives')} onClick={() => onAddAlternative(s.typeId)}>+{t('可替代')}</button>}</td>
+                  {renderValues(st, 'variant')}<td><button className="tiny" disabled={s.current || !st || !!st.error} onClick={() => onApplyFit(s.fit, s.name)}>{s.current ? t('Fitted') : tab === 'alternatives' ? t('Switch') : t('Apply')}</button>
+                    {onAddAlternative && tab === 'variations' && couldBe(ds, fit, sel, s.typeId) && <button className="tiny alt-add" title={t('add this type to the selected item’s alternatives')} onClick={() => onAddAlternative(s.typeId)}>+ {t('Alternative')}</button>}</td>
                 </tr>;
               })}
             </tbody>

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "copilot_ask",
-  "description": "Ask the user which version of the co-pilot session to keep, and wait for it. They see all options with their numbers and can keep one, keep the original, save all to the series, take over, or write back. A message means they want something else: answer it with copilot_step and ask again.",
+  "description": "Ask the user which version of the co-pilot session to keep, and wait for it. They see all options with their numbers and can keep one, keep the original, save all as variants, take over, or write back. A message means they want something else: answer it with copilot_step and ask again.",
   "type": "object",
   "properties": {
     "text": {

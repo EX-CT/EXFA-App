@@ -1,5 +1,5 @@
 //! Changes to fits. Every function takes a document and leaves the library folder and the screen to others.
-use crate::{catalog::{self, Kind}, lang::t, tf};
+use crate::{catalog::{self, Kind}, lang::t, levels::{self, Key}, tf};
 use exfa_format::{
     Character, DamagePattern, Fit, FitCargo, FitDocument, FitDrone, FitFighter, FitModule, FitRefs, InstallOptions, Library, ModState, Presence, Slot,
     TargetProfile,
@@ -156,9 +156,10 @@ fn from_request(request: &Value) -> Option<FitDocument> {
 }
 
 /// The fit as EFT text, which the game and every other tool can read.
-pub fn eft_text(library: &Library, id: &str) -> Result<String, String> {
-    let request = exfa_format::resolve(library, id).map_err(|error| error.message)?;
-    let text = exfa_formats::format_export(&json!({ "fit": request, "name": library.fits[id].name, "format": "eft" }), None);
+pub fn eft_text(library: &Library, key: &Key) -> Result<String, String> {
+    let options = exfa_format::ResolveOptions { variant: key.variant.clone(), ..Default::default() };
+    let request = exfa_format::resolve_with_options(library, &key.fit, options).map_err(|error| error.message)?;
+    let text = exfa_formats::format_export(&json!({ "fit": request, "name": levels::title(library, key), "format": "eft" }), None);
     text["text"].as_str().map(str::to_owned).ok_or_else(|| text["error"]["message"].as_str().unwrap_or(t("It cannot be exported", "无法导出")).to_owned())
 }
 
@@ -167,6 +168,16 @@ pub enum List {
     Module,
     Drone,
     Fighter,
+    Cargo,
+    Implant,
+    Booster,
+}
+
+impl List {
+    /// Its name in the document.
+    pub fn name(self) -> &'static str {
+        match self { List::Module => "modules", List::Drone => "drones", List::Fighter => "fighters", List::Cargo => "cargo", List::Implant => "implants", List::Booster => "boosters" }
+    }
 }
 
 /// The row of a fit the user has chosen.
@@ -181,6 +192,9 @@ pub fn item_at(fit: &Fit, picked: Picked) -> Option<u64> {
         List::Module => fit.modules.get(picked.index).map(|module| module.type_id),
         List::Drone => fit.drones.get(picked.index).map(|drones| drones.type_id),
         List::Fighter => fit.fighters.get(picked.index).map(|fighter| fighter.type_id),
+        List::Cargo => fit.cargo.get(picked.index).map(|cargo| cargo.type_id),
+        List::Implant => fit.implants.get(picked.index).copied(),
+        List::Booster => fit.boosters.get(picked.index)?["type_id"].as_u64(),
     }
 }
 
@@ -210,6 +224,13 @@ pub fn together(fit: &Fit, index: usize) -> Vec<usize> {
 pub fn place(fit: &mut Fit, picked: Option<Picked>, item: u64, how: How) -> Result<String, String> {
     let name = catalog::name(item);
     let row = |list: List| picked.filter(|picked| picked.list == list).map(|picked| picked.index);
+    // In the cargo hold anything can take the place of anything; without being asked only its own kind does.
+    if let Some(cargo) = row(List::Cargo).filter(|_| how != How::Add).and_then(|index| fit.cargo.get_mut(index)) {
+        if how == How::Replace || catalog::group_name(cargo.type_id) == catalog::group_name(item) {
+            let before = catalog::name(std::mem::replace(&mut cargo.type_id, item));
+            return Ok(tf!("{before} replaced with {name}", "{before} 换成了 {name}"));
+        }
+    }
     match catalog::kind(item) {
         Kind::Module => {
             let chosen = row(List::Module).filter(|index| *index < fit.modules.len());

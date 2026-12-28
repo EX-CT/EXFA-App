@@ -1,6 +1,6 @@
 //! Working on a fit together with an agent. The agent writes down its steps, the program plays them on drafts and calculates them;
 //! only the user's choice changes the fit. Both files are described in docs/copilot.md.
-use crate::{catalog::{self, Kind}, compare, diff::{self, Change}, lang::t, model, stats, tf};
+use crate::{catalog::{self, Kind}, compare, diff::{self, Change}, lang::t, levels::{self, Key}, model, stats, tf};
 use exfa_format::{Fit, FitDocument, Library, ModState, Presence};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -43,6 +43,8 @@ pub struct Document {
     pub agent: Option<String>,
     /// A fit of the library, or a hull for a fit from nothing.
     pub fit: Option<String>,
+    /// A variant of that fit; without it the main.
+    pub variant: Option<String>,
     pub ship: Option<u64>,
     #[serde(default)]
     pub goal: String,
@@ -275,7 +277,9 @@ pub struct Session {
     pub id: String,
     pub agent: String,
     pub goal: String,
-    /// The fit as it was when the agent began. It is not in the library when the agent starts from a bare hull.
+    /// The variant it works on; None is the main.
+    pub variant: Option<String>,
+    /// The fit as it was when the agent began, with that variant in the place of the main. It is not in the library when the agent starts from a bare hull.
     pub base: FitDocument,
     pub options: Vec<Choice>,
     pub steps: Vec<Step>,
@@ -290,14 +294,17 @@ pub fn read(text: &str, library: &Library, known: Option<&Session>) -> Result<Se
     }
     let mut base = match (known.filter(|known| known.id == document.session), &document.fit, document.ship) {
         (Some(known), ..) => known.base.clone(),
-        (None, Some(id), _) => library.fits.get(id).cloned().ok_or_else(|| tf!("the library has no fit with id {id}", "库里没有编号是 {id} 的配置"))?,
+        (None, Some(id), _) if !library.fits.contains_key(id) => return Err(tf!("the library has no fit with id {id}", "库里没有编号是 {id} 的配置")),
+        (None, Some(id), _) => levels::loadout(library, &Key { fit: id.clone(), variant: document.variant.clone() })
+            .ok_or_else(|| tf!("this fit has no variant with id {}", "这个配置没有编号是 {} 的变体", document.variant.as_deref().unwrap_or_default()))?.into_owned(),
         (None, None, Some(ship)) if catalog::kind(ship) == Kind::Ship => model::new_fit(ship, &catalog::name(ship)),
         _ => return Err(t("it names neither a fit nor a ship", "没有写是哪个配置或者哪艘船").to_owned()),
     };
+    let variant = match known.filter(|known| known.id == document.session) { Some(known) => known.variant.clone(), None => document.variant.clone() };
     with_ids(&mut base.fit);
     let mut session = Session {
         call: document.id, id: document.session, agent: document.agent.unwrap_or_else(|| "Claude".to_owned()), goal: document.goal,
-        base, options: Vec::new(), steps: Vec::new(), ask: document.ask,
+        variant, base, options: Vec::new(), steps: Vec::new(), ask: document.ask,
     };
     // An option may start where an earlier one ends, so its steps are done first.
     let mut options = document.options;
@@ -346,6 +353,10 @@ fn touched(before: &Fit, after: &Fit) -> Vec<String> {
 }
 
 impl Session {
+    /// Where its work goes.
+    pub fn key(&self) -> Key {
+        Key { fit: self.base.id.clone(), variant: self.variant.clone() }
+    }
     /// The fit of an option when the first `played` steps are done.
     pub fn fit(&self, option: &str, played: usize) -> &Fit {
         self.steps.iter().take(played).rev().find(|step| step.option == option).map(|step| &step.after)

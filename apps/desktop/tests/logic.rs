@@ -1,4 +1,4 @@
-use exfa_desktop::{catalog::{self, Kind, MarketRow}, compare::{self, Graph, Question}, copilot, diff::{self, Change}, fleet, model::{self, How, List, Picked}, series, show::{self, Block}, stats, store::Store, versions};
+use exfa_desktop::{alternatives, catalog::{self, Kind, MarketRow}, compare::{self, Graph, Question}, copilot, diff::{self, Change}, fleet, levels::{self, Key, Text}, model::{self, How, List, Picked}, show::{self, Block}, stats, store::Store, versions::{self, Place}};
 use exfa_format::{Characters, GroupRelationKind, GroupSide, ModState, PackageRootKind, Presence, Slot};
 use std::{fs, path::PathBuf};
 
@@ -175,7 +175,7 @@ fn eft_goes_out_and_in() {
     let document = rifter("往返");
     let id = document.id.clone();
     store.put_fit(document);
-    let text = model::eft_text(&store.library, &id).unwrap();
+    let text = model::eft_text(&store.library, &Key::main(&id)).unwrap();
     assert!(text.starts_with("[Rifter, 往返]"), "{text}");
     let back = model::import_text(&text).unwrap().remove(0);
     let items = |document: &exfa_format::FitDocument| {
@@ -197,8 +197,8 @@ fn a_fleet_fights_an_opponent() {
     store.put_fit(friend);
     store.put_fit(foe);
     let mut group = exfa_format::new_group(Some("练习"), None);
-    fleet::add_actor(&mut group, &store.library, &friend_id, GroupSide::Friendly);
-    fleet::add_actor(&mut group, &store.library, &foe_id, GroupSide::Hostile);
+    fleet::add_actor(&mut group, &store.library, &Key::main(&friend_id), GroupSide::Friendly);
+    fleet::add_actor(&mut group, &store.library, &Key::main(&foe_id), GroupSide::Hostile);
     group.actors[0].count = Some(5.0);
     fleet::attack_each_other(&mut group);
     assert_eq!(group.relations.len(), 2);
@@ -324,14 +324,14 @@ fn a_fit_remembers_its_versions() {
     store.edit_fit(&id, |document| document.name = "y".to_owned());
     let mut better = store.library.fits[&id].fit.clone();
     model::add_item(&mut better, HAMMERHEAD);
-    store.take_over(&id, better.clone(), Some("Claude"), "With a drone");
+    store.take_over(&Key::main(&id), better.clone(), Some("Claude"), "With a drone");
     let list = versions::list(&store.library.fits[&id]);
     assert_eq!(list.iter().map(|version| (version.by.as_deref(), version.note.as_deref())).collect::<Vec<_>>(), [(None, None), (None, None), (Some("Claude"), Some("With a drone"))]);
     assert_eq!((&list[0].fit, &list[2].fit, &list[1].changes[..]), (&first, &better, &[Change::Removed { item: AUTOCANNON, count: 2 }][..]));
     for request in versions::requests(&store.library, &store.library.fits[&id], &list) {
         stats::run(&request.unwrap()).unwrap();
     }
-    store.go_back(&id, 0);
+    store.go_back(&Key::main(&id), 0);
     assert_eq!((&store.library.fits[&id].fit, store.library.fits[&id].history.len()), (&first, 3));
     save(&mut store);
     assert_eq!(folder.open().library.fits[&id].history, store.library.fits[&id].history);
@@ -339,38 +339,157 @@ fn a_fit_remembers_its_versions() {
 }
 
 #[test]
-fn a_series_keeps_versions_together() {
-    let folder = Folder::new("series");
+fn main_and_variants_are_edited_apart() {
+    let folder = Folder::new("variants");
     let mut store = folder.open();
     let document = rifter("Kite");
     let id = document.id.clone();
     store.put_fit(document);
-    let second = store.new_version(&id).unwrap();
-    let third = store.new_version(&second).unwrap();
-    assert_eq!((store.library.series.len(), store.library.fits.len()), (1, 3));
-    assert_eq!((store.library.fits[&second].name.as_str(), store.library.fits[&third].name.as_str()), ("Kite 2", "Kite 2 2"));
-    let own = store.library.series.keys().next().unwrap().clone();
-    let shape = |store: &Store| series::tree(&store.library, &store.library.series[&own]).into_iter().map(|node| (node.fit, node.depth)).collect::<Vec<_>>();
-    assert_eq!(shape(&store), [(id.clone(), 0), (second.clone(), 1), (third.clone(), 2)]);
-    // deleting the middle one leaves the rest connected, and one undo brings it back into its place
-    store.remove_fit(&second);
-    assert_eq!(shape(&store), [(id.clone(), 0), (third.clone(), 1)]);
-    assert!(store.undo());
-    assert_eq!(shape(&store).len(), 3);
-    // a circle and a missing fit do not break it
-    store.edit_series(&own, |series| { series.members[0].from = Some(third.clone()); series::add(series, "gone", None); });
-    assert_eq!(shape(&store).len(), 3);
-    // both sides know of a relation
-    let mut other = exfa_format::new_series(Some("Brawl"), None);
-    series::relate(&mut other, "counters", "series", &own);
-    series::relate(&mut other, "counters", "series", &own);
-    let other_id = other.id.clone();
-    store.put_series(other);
-    let seen = |id: &str| series::relatives(&store.library, id).into_iter().map(|relative| (relative.kind, relative.name, relative.own.is_some())).collect::<Vec<_>>();
-    assert_eq!(seen(&other_id), [("Beats".to_owned(), "Kite".to_owned(), true)]);
-    assert_eq!(seen(&own), [("Loses to".to_owned(), "Brawl".to_owned(), false)]);
+    let main = Key::main(&id);
+    let variant = store.new_variant(&main).unwrap();
+    store.edit(&variant, |open| { model::remove_modules(&mut open.fit, 0); open.refs.character_id = "all4".to_owned(); });
+    let fit = &store.library.fits[&id];
+    // the fit is the variant's own, skills are the same for the whole fit, and each has its history
+    assert_eq!((fit.fit.modules.len(), fit.variants[0].fit.modules.len()), (5, 4));
+    assert_eq!((fit.refs.character_id.as_str(), fit.history.len(), fit.variants[0].history.len()), ("all4", 0, 1));
+    let dps = |store: &Store, key: &Key| stats::number(&stats::run(&stats::request_of(&store.library, key).unwrap()).unwrap(), "/offense/total/dps/total");
+    assert!(dps(&store, &variant) < dps(&store, &main));
+    // versions belong to one of them
+    assert_eq!(store.release(&variant).as_deref(), Some("V1"));
+    store.edit(&variant, |open| model::remove_modules(&mut open.fit, 0));
+    assert_eq!(store.release(&variant).as_deref(), Some("V2"));
+    let first = store.library.fits[&id].variants[0].versions[0].id.clone();
+    store.go_back_to(&variant, &first);
+    let fit = &store.library.fits[&id];
+    assert_eq!((fit.versions.len(), fit.variants[0].versions.len(), fit.variants[0].fit.modules.len()), (0, 2, 4));
+    // names and notes, in the language they are read in
+    store.edit_fit(&id, |document| {
+        levels::set_part_text(document, variant.variant.as_deref(), Text::Name, "Budget");
+        levels::set_part_text(document, None, Text::Notes, "The one to fly");
+        document.i18n = Some([("en".to_owned(), [("name".to_owned(), "Kiter".into())].into())].into());
+        levels::set_fit_text(document, Text::Name, "Kiting Rifter");
+    });
+    let fit = &store.library.fits[&id];
+    assert_eq!((fit.name.as_str(), levels::fit_name(fit), levels::part_name(fit, None)), ("Kite", "Kiting Rifter", "Main"));
+    assert_eq!(levels::title(&store.library, &variant).as_deref(), Some("Kiting Rifter · Budget"));
+    // a copy of a variant is a fit of its own; deleting can be undone
+    let copy = store.copy_fit(&variant).unwrap();
+    assert_eq!((store.library.fits[&copy].variants.len(), store.library.fits[&copy].fit.modules.len()), (0, 4));
+    store.remove_variant(&variant);
+    assert!(store.library.fits[&id].variants.is_empty() && levels::loadout(&store.library, &variant).is_none());
+    assert!(store.undo() && store.library.fits[&id].variants.len() == 1);
     save(&mut store);
-    assert_eq!(folder.open().library.series, store.library.series);
+    assert_eq!(folder.open().library.fits, store.library.fits);
+}
+
+#[test]
+fn kept_versions_are_part_of_the_history() {
+    let at = |minute: u32| format!("2026-12-28T10:{minute:02}:00.000Z");
+    let mut document = rifter("x");
+    let full = document.fit.clone();
+    let less = |count: usize| { let mut fit = full.clone(); (0..count).for_each(|_| model::remove_modules(&mut fit, 0)); fit };
+    document.created = Some(at(0));
+    document.history = vec![exfa_format::HistoryEntry { at: at(20), fit: full.clone(), ..Default::default() }, exfa_format::HistoryEntry { at: at(40), fit: less(1), ..Default::default() }];
+    document.fit = less(3);
+    let kept = |name: &str, minute: u32, fit: &exfa_format::Fit| exfa_format::Version { id: name.to_owned(), name: name.to_owned(), at: at(minute), fit: fit.clone(), ..Default::default() };
+    // V2 was one of the quick steps the history leaves out
+    document.versions = vec![kept("V1", 10, &full), kept("V2", 45, &less(2)), kept("V3", 50, &less(3))];
+    let list = versions::list(&document);
+    let shown: Vec<_> = list.iter().map(|version| (version.place.clone(), version.kept.as_ref().map(|kept| kept.name.as_str()), version.changes.len())).collect();
+    assert_eq!(shown, [(Place::History(0), Some("V1"), 0), (Place::History(1), None, 1), (Place::Kept, Some("V2"), 1), (Place::Now, Some("V3"), 1)]);
+}
+
+#[test]
+fn alternatives_switch_in_place() {
+    let folder = Folder::new("alternatives");
+    let mut store = folder.open();
+    let document = rifter("x");
+    let id = document.id.clone();
+    store.put_fit(document);
+    let key = Key::main(&id);
+    let guns = Picked { list: List::Module, index: 0 };
+    let other = catalog::variations(AUTOCANNON).into_iter().find(|id| *id != AUTOCANNON && !catalog::charges(*id).is_empty()).unwrap();
+    let store_now = |store: &Store| store.library.fits[&id].clone();
+    assert!(alternatives::could_be(&store_now(&store).fit, guns, other) && !alternatives::could_be(&store_now(&store).fit, guns, WEB));
+    store.edit(&key, |open| alternatives::add(open, guns, other));
+    // a damage control instead of an active module is on, not active
+    let place = store_now(&store).fit.modules.iter().position(|module| module.type_id == DAMAGE_CONTROL).unwrap();
+    store.edit(&key, |open| alternatives::add(open, Picked { list: List::Module, index: place }, 1541));
+    store.edit(&key, |open| open.fit.implants.push(10228));
+    store.edit(&key, |open| alternatives::add(open, Picked { list: List::Implant, index: 0 }, 13166));
+    let now = store_now(&store);
+    assert_eq!((now.alternatives.len(), now.alternatives[0].options.len(), now.history.len()), (3, 2, 1));
+    let gun = alternatives::of(&now, guns).unwrap().id.clone();
+    let implant = alternatives::of(&now, Picked { list: List::Implant, index: 0 }).unwrap().id.clone();
+    assert_eq!((alternatives::current(&now, &gun), alternatives::rows(&now, &gun)[0]), (Some(0), guns));
+    store.edit(&key, |open| alternatives::choose(open, &[(gun.clone(), 1), (implant.clone(), 1)].into()));
+    let now = store_now(&store);
+    // choosing is not changing: the history stays as it is
+    assert_eq!((now.fit.modules[0].type_id, now.fit.implants[0], now.history.len()), (other, 13166, 1));
+    let scenarios = compare::scenarios(&store.library, &now, Some(guns), None, How::Smart, Question::Alternatives);
+    assert_eq!(scenarios.iter().map(|scenario| scenario.item).collect::<Vec<_>>(), [AUTOCANNON]);
+    store.edit(&key, |open| *open = exfa_format::remove_option(open, &gun, 1));
+    let now = store_now(&store);
+    assert_eq!((now.fit.modules[0].type_id, alternatives::of(&now, guns)), (AUTOCANNON, None));
+}
+
+#[test]
+fn collections_hold_sets_and_sets_hold_fits() {
+    let folder = Folder::new("places");
+    let mut store = folder.open();
+    let (one, two) = (rifter("One"), rifter("Two"));
+    let (first, second) = (one.id.clone(), two.id.clone());
+    store.put_fit(one);
+    store.put_fit(two);
+    let collection = store.new_folder(None);
+    let set = store.new_folder(Some(&collection));
+    assert_eq!((collection.as_str(), set.as_str()), ("New collection", "New collection/New set"));
+    store.file_fit(&first, Some(&set));
+    store.file_fit(&second, Some(&collection));
+    // a new name takes everything along; signs a directory cannot have are kept in the description
+    let collection = store.rename_folder(&collection, "Vanguard: small").unwrap();
+    let info = levels::place(&store.library, &collection).unwrap();
+    assert_eq!(levels::place_name(&info), "Vanguard: small");
+    store.describe_folder(&collection, |info| levels::set_place_notes(info, "Ten pilots"));
+    let set = store.rename_folder(&format!("{collection}/New set"), "DPS").unwrap();
+    assert_eq!(store.library.fits[&first].folder.as_deref(), Some(set.as_str()));
+    // a name that is taken, and a set in a set
+    let other = store.new_folder(None);
+    assert!(store.rename_folder(&other, &collection).is_err() && store.move_folder(&collection, &format!("{other}/Vanguard")).is_err());
+    store.move_folder(&set, &format!("{other}/DPS")).unwrap();
+    assert_eq!(store.library.fits[&first].folder, Some(format!("{other}/DPS")));
+    // deleting takes the fits, dissolving leaves them; undo brings back both
+    assert_eq!(store.remove_folder(&other), 1);
+    assert!(store.library.fits.len() == 1 && store.undo() && store.library.fits.len() == 2);
+    store.dissolve_folder(&collection).unwrap();
+    assert_eq!((store.library.fits[&second].folder.clone(), levels::place(&store.library, &collection)), (None, None));
+    assert!(store.undo());
+    save(&mut store);
+    let read = folder.open();
+    assert_eq!(levels::place_notes(&levels::place(&read.library, &collection).unwrap()), "Ten pilots");
+    // the whole collection in one file, into another library, and undone as one step
+    let package = exfa_format::share_package(&store.library, exfa_format::PackageRootKind::Folder, &collection, exfa_format::Characters::None).unwrap();
+    let other = Folder::new("places-other");
+    let mut other = other.open();
+    other.install(&package).unwrap();
+    assert_eq!((other.library.fits.len(), levels::place_notes(&levels::place(&other.library, &collection).unwrap())), (1, "Ten pilots"));
+    assert!(other.undo() && other.library.fits.is_empty() && other.library.folder_info.is_empty());
+}
+
+#[test]
+fn both_sides_know_of_a_relation() {
+    let folder = Folder::new("relations");
+    let mut store = folder.open();
+    let (kite, mut brawl) = (rifter("Kite"), rifter("Brawl"));
+    levels::relate(&mut brawl, "counters", "fit", &kite.id);
+    levels::relate(&mut brawl, "counters", "fit", &kite.id);
+    levels::relate(&mut brawl, "related", "fit", "gone");
+    let (first, second) = (kite.id.clone(), brawl.id.clone());
+    store.put_fit(kite);
+    store.put_fit(brawl);
+    let seen = |id: &str| levels::relatives(&store.library, id).into_iter().map(|relative| (relative.kind, relative.name, relative.own.is_some())).collect::<Vec<_>>();
+    assert_eq!(seen(&second), [("Beats".to_owned(), "Kite".to_owned(), true)]);
+    assert_eq!(seen(&first), [("Loses to".to_owned(), "Brawl".to_owned(), false)]);
 }
 
 #[test]

@@ -13,6 +13,8 @@ export interface Settings {
   engine: EngineConfig;
   lang: 'en' | 'zh';
   activeFitId: string | null;
+  /** The variant of it that is open; null is the main. */
+  activeVariant?: string | null;
   /** Active workspace id (docs/27 §5.4); the library view is filtered to it. */
   activeWorkspace: string;
   dockHeight: number;
@@ -80,7 +82,7 @@ export function useAppState() {
         const merged: Library = { ...s.lib, fits: { ...lib.fits, ...s.lib.fits }, characters: { ...s.lib.characters, ...lib.characters },
           damage_patterns: { ...s.lib.damage_patterns, ...lib.damage_patterns }, target_profiles: { ...s.lib.target_profiles, ...lib.target_profiles },
           scenarios: { ...s.lib.scenarios, ...lib.scenarios }, fleets: { ...s.lib.fleets, ...lib.fleets }, groups: { ...s.lib.groups, ...lib.groups },
-          folders: lib.folders, workspaces: lib.workspaces ?? (s.lib as { workspaces?: unknown }).workspaces, ws: { ...(s.lib as { ws?: Record<string, string> }).ws, ...lib.ws } } as Library;
+          folders: lib.folders, folder_info: lib.folder_info ?? {}, series: lib.series ?? {}, workspaces: lib.workspaces ?? (s.lib as { workspaces?: unknown }).workspaces, ws: { ...(s.lib as { ws?: Record<string, string> }).ws, ...lib.ws } } as Library;
         saved.current = { ...lib, fits: { ...lib.fits } };
         return { ...s, lib: merged };
       });

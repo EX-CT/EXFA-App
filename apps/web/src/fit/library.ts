@@ -1,9 +1,10 @@
 // Fit library operations (pure functions over Library): folders, tags, search, rename / duplicate / delete, and the
 // JSON backup format. The UI (ui/FitBrowser.tsx) and the persistence layer (store/) build on these. Documents are
 // exfa/fit@1 (FitDocument); legacy libraries are upgraded by @exfa/format migrate.
-import { checkPackage, cleanPackage, installPackage, migrate, newGroup, type InstallResult } from '@exfa/format';
+import { checkPackage, cleanPackage, folderInfo, installPackage, listCollections, migrate, moveFolder, newGroup, type FolderInfo, type InstallResult } from '@exfa/format';
 import type { Dataset } from '../data/dataset';
-import { uid, type FitDoc, type Fleet, type Group, type GroupActor, type GroupRelation, type Library, type Package } from './model';
+import { fitName, partName, placesOf, placeTitle, textOf, withText } from './levels';
+import { uid, type Fit, type FitDoc, type Fleet, type Group, type GroupActor, type GroupRelation, type Library, type Package } from './model';
 
 export const normFolder = (p: string | null | undefined) => (p ?? '').split('/').map((s) => s.trim()).filter(Boolean).join('/');
 export const normTags = (tags: Iterable<string>) => [...new Set([...tags].map((t) => t.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -12,10 +13,16 @@ export const parseTags = (s: string) => normTags(s.split(/[,;]/));
 /** Mint an `id` on every module/drone/fighter/cargo entry that lacks one (docs/27: relations select source items
  *  by these stable equipment ids). Documents are normalized once on load and on import; existing ids are kept. */
 export function ensureItemIds(doc: FitDoc): FitDoc {
+  const variants = doc.variants?.map((own) => { const fit = withItemIds(own.fit); return fit === own.fit ? own : { ...own, fit }; });
+  const fit = withItemIds(doc.fit);
+  if (fit === doc.fit && !variants?.some((own, i) => own !== doc.variants![i])) return doc;
+  return { ...doc, fit, ...(variants ? { variants } : {}) };
+}
+function withItemIds(fit: Fit): Fit {
   const fill = <T extends { id?: string }>(items: T[]): T[] => (items.some((i) => !i.id) ? items.map((i) => (i.id ? i : { ...i, id: uid() })) : items);
-  const modules = fill(doc.fit.modules), drones = fill(doc.fit.drones), fighters = fill(doc.fit.fighters), cargo = fill(doc.fit.cargo);
-  if (modules === doc.fit.modules && drones === doc.fit.drones && fighters === doc.fit.fighters && cargo === doc.fit.cargo) return doc;
-  return { ...doc, fit: { ...doc.fit, modules, drones, fighters, cargo } };
+  const modules = fill(fit.modules), drones = fill(fit.drones), fighters = fill(fit.fighters), cargo = fill(fit.cargo);
+  if (modules === fit.modules && drones === fit.drones && fighters === fit.fighters && cargo === fit.cargo) return fit;
+  return { ...fit, modules, drones, fighters, cargo };
 }
 
 /** Every folder path of the library (explicit folders, folders of fits and fleets, and their parents), sorted. */
@@ -29,12 +36,14 @@ export function allFolders(lib: Library): string[] {
 }
 export function allTags(lib: Library): string[] { return normTags(Object.values(lib.fits).flatMap((f) => f.tags ?? [])); }
 
-/** Search over fit name, ship name (current UI language and English), folder, tags and notes; all words must match.
+/** Search over the names and notes of fits and their variants, ship name (current UI language and English), collection,
+ *  set and tags; all words must match.
  *  `tag:<name>` words filter by tag. */
 export function searchFits(ds: Dataset, lib: Library, query: string): FitDoc[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const places = placesOf(lib);
   return Object.values(lib.fits).filter((f) => {
-    const hay = [f.name, ds.name(f.fit.ship.type_id), ds.name(f.fit.ship.type_id, 'en'), f.folder ?? '', ...(f.tags ?? []), f.notes ?? ''].join('\n').toLowerCase();
+    const hay = [f.name, fitName(f), textOf(f, 'notes'), placeTitle(places, f.folder), ...(f.variants ?? []).flatMap((own) => [partName(f, own.id), textOf(own, 'notes')]), ds.name(f.fit.ship.type_id), ds.name(f.fit.ship.type_id, 'en'), f.folder ?? '', ...(f.tags ?? []), f.notes ?? ''].join('\n').toLowerCase();
     return words.every((w) => (w.startsWith('tag:') ? (f.tags ?? []).some((t) => t.toLowerCase() === w.slice(4)) : hay.includes(w)));
   });
 }
@@ -57,7 +66,7 @@ export const tagFits = (lib: Library, ids: string[], add: string[], remove: stri
  *  and branches travel with the copy (they are part of the fit); recorded history starts fresh. */
 export function duplicateFit(f: FitDoc, name = `${f.name} (copy)`): FitDoc {
   const now = new Date().toISOString();
-  const copy = { ...structuredClone(f), id: uid(), name, created: now, modified: now, history: [] };
+  const copy = { ...structuredClone(f), id: uid(), name, created: now, modified: now, history: [], ...(f.variants ? { variants: f.variants.map((own) => ({ ...own, history: [] })) } : {}) };
   delete copy.active_branch;
   return copy;
 }
@@ -79,23 +88,38 @@ export function deleteFits(lib: Library, ids: string[]): Library {
 }
 
 const under = (p: string | undefined, folder: string) => !!p && (p === folder || p.startsWith(folder + '/'));
-/** Renames (moves) a folder with its subfolders, fits and fleets. */
+/** Moves a collection or set with everything in it and keeps the descriptions. Throws when a set would hold another one. */
+function movePlace(lib: Library, from: string, to: string): Library {
+  const now = new Date().toISOString();
+  const copy = <T extends { folder?: string }>(map: Record<string, T> | undefined, patch: Partial<T> = {}) =>
+    Object.fromEntries(Object.entries(map ?? {}).map(([id, record]) => [id, under(normFolder(record.folder), from) ? { ...record, ...patch } : record]));
+  const next = { ...lib, fits: copy(lib.fits, { modified: now }), fleets: copy(lib.fleets), groups: copy(lib.groups), folder_info: { ...lib.folder_info } };
+  moveFolder(next, from, to);
+  return { ...next, folders: normTags(next.folders ?? []) };
+}
+/** Renames (moves) a collection or set with everything in it. */
 export function renameFolder(lib: Library, from: string, to: string): Library {
   from = normFolder(from); to = normFolder(to);
-  if (!from || from === to) return lib;
-  const re = (p: string) => (under(p, from) ? normFolder(to + p.slice(from.length)) : p);
-  const l = updateFits(lib, Object.values(lib.fits).filter((f) => under(f.folder, from)).map((f) => f.id), (f) => ({ folder: re(f.folder!) }));
-  const fleets = Object.fromEntries(Object.entries(l.fleets ?? {}).map(([id, fl]) => [id, under(fl.folder, from) ? { ...fl, folder: re(fl.folder!) } : fl]));
-  return { ...l, fleets, folders: normTags((lib.folders ?? []).map(re).filter(Boolean)) };
+  if (!from || !to || from === to) return lib;
+  return movePlace(lib, from, to);
 }
-/** Deletes a folder; its fits, fleets and subfolders move to the parent folder (fits are never deleted with a folder). */
+/** Dissolves a collection or set; what is in it moves up (fits are never deleted with a folder). */
 export function deleteFolder(lib: Library, folder: string): Library {
   folder = normFolder(folder);
-  const parent = folder.includes('/') ? folder.slice(0, folder.lastIndexOf('/')) : '';
-  const re = (p: string) => (under(p, folder) ? normFolder(parent + p.slice(folder.length)) : p);
-  const l = updateFits(lib, Object.values(lib.fits).filter((f) => under(f.folder, folder)).map((f) => f.id), (f) => ({ folder: re(f.folder!) }));
-  const fleets = Object.fromEntries(Object.entries(l.fleets ?? {}).map(([id, fl]) => [id, under(fl.folder, folder) ? { ...fl, folder: re(fl.folder!) } : fl]));
-  return { ...l, fleets, folders: normTags((lib.folders ?? []).filter((p) => p !== folder).map(re).filter(Boolean)) };
+  return movePlace(lib, folder, folder.includes('/') ? folder.slice(0, folder.lastIndexOf('/')) : '');
+}
+/** The folder a typed name stands for: signs a directory cannot have are replaced. */
+export const folderFor = (path: string): string => {
+  const place = listCollections({ format: 'exfa/library@1', fits: {}, characters: {}, damage_patterns: {}, target_profiles: {}, scenarios: {}, fleets: {}, groups: {}, folders: [normFolder(path)] }).collections[0];
+  return place?.sets[0]?.folder ?? place?.folder ?? '';
+};
+/** Collections hold sets, sets hold fits, and that is all. */
+export const tooDeep = (path: string) => normFolder(path).split('/').length > 2;
+export function describeFolder(lib: Library, folder: string, field: 'name' | 'notes', value: string): Library {
+  const now = new Date().toISOString();
+  const held = folderInfo(lib, folder), key = Object.keys(lib.folder_info ?? {}).find((own) => lib.folder_info![own] === held) ?? folder;
+  const info: FolderInfo = { ...withText(held ?? { format: 'exfa/folder@1' as const, created: now }, field, value), modified: now };
+  return { ...lib, folder_info: { ...lib.folder_info, [key]: info } };
 }
 
 // ---- Fleets (exfa/library@1 fleets map; members reference fit ids with a role) ----
@@ -176,6 +200,12 @@ export function mergeLibrary(lib: Library, add: Partial<Library>, ws?: string): 
     if (same || !newer) { skipped.push(id); continue; }
     fits[id] = f; updated.push(id);
   }
+  const folder_info = { ...lib.folder_info };
+  for (const [folder, info] of Object.entries(add.folder_info ?? {})) {
+    const held = folderInfo(lib, folder);
+    if (!held) folder_info[folder] = info;
+    else if ((info.modified ?? '') > (held.modified ?? '')) folder_info[Object.keys(folder_info).find((key) => folder_info[key] === held)!] = info;
+  }
   const mergeMap = <T>(a: Record<string, T>, b: Record<string, T> | undefined) => ({ ...a, ...(b ?? {}) });
   const wsMap: Record<string, string> = { ...(lib as WsFields).ws, ...(add as WsFields).ws };
   if (ws) for (const id of [...Object.keys(add.groups ?? {}), ...Object.keys(add.fleets ?? {})]) wsMap[id] = ws;
@@ -190,6 +220,8 @@ export function mergeLibrary(lib: Library, add: Partial<Library>, ws?: string): 
       scenarios: mergeMap(lib.scenarios, add.scenarios),
       fleets: mergeMap(lib.fleets, add.fleets),
       groups: mergeMap(lib.groups, add.groups),
+      series: mergeMap(lib.series ?? {}, add.series),
+      folder_info,
       folders: normTags([...(lib.folders ?? []), ...(add.folders ?? [])]),
       workspaces, ws: wsMap,
     },

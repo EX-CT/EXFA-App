@@ -93,6 +93,7 @@ impl Main {
                     match slot { High => ("H", colors::bad()), Mid => ("M", colors::info()), Low => ("L", colors::warn()), Rig => ("R", colors::ok()), Subsystem | Service => ("S", colors::officer()) }
                 });
                 let main = cx.entity().downgrade();
+                let could_replace = self.picked.is_some_and(|picked| self.could_be_option(picked, id));
                 clickable(("market-item", index), catalog::name(id)).flex().items_center().w_full().h(px(20.)).gap(px(4.)).pr(px(6.)).pl(px(5. + depth as f32 * 10.))
                     .when(self.preview == Some(id), |view| view.bg(colors::selected())).hover(|style| style.bg(colors::hover()))
                     .child(picture(id, 16., cx)).child(div().flex_1().min_w_0().truncate().child(catalog::name(id))).children(meta_mark(id))
@@ -100,7 +101,10 @@ impl Main {
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| if event.click_count() >= 2 { this.pick(id, window, cx) } else { this.look_at(id, cx) }))
                     .context_menu(move |menu, _, _| {
                         let menu = choice(menu, &main, t("Fit it", "装上"), false, move |this, window, cx| this.pick(id, window, cx));
-                        choice(menu, &main, t("Find in market", "在市场里找到它"), false, move |this, window, cx| this.find_in_market(id, window, cx))
+                        let menu = choice(menu, &main, t("Find in market", "在市场里找到它"), false, move |this, window, cx| this.find_in_market(id, window, cx));
+                        // Only while a row of the fit is chosen that it could take the place of.
+                        if !could_replace { return menu }
+                        choice(menu, &main, t("Add as an alternative to the chosen row", "设为选中那件的可替代"), false, move |this, _, cx| if let Some(picked) = this.picked { this.add_option(picked, id, cx) })
                     }).into_any_element()
             }
         }
@@ -108,7 +112,7 @@ impl Main {
 
     /// The item the info panel is about: the one being looked at, the chosen row, or the ship.
     fn shown_item(&self) -> Option<u64> {
-        let fit = || self.store.library.fits.get(self.fit.as_ref()?);
+        let fit = || self.document();
         self.preview.or_else(|| model::item_at(&fit()?.fit, self.picked?)).or_else(|| Some(fit()?.fit.ship.type_id))
     }
 
@@ -135,8 +139,8 @@ impl Main {
 
     /// Another version in place of a row of the fit.
     pub(super) fn replace(&mut self, picked: Picked, item: u64, cx: &mut Context<Self>) {
-        let Some(id) = self.fit.clone() else { return };
-        self.store.edit_fit(&id, |document| { let _ = model::place(&mut document.fit, Some(picked), item, How::Replace); });
+        let Some(key) = self.key() else { return };
+        self.store.edit(&key, |document| { let _ = model::place(&mut document.fit, Some(picked), item, How::Replace); });
         self.changed(cx);
     }
 

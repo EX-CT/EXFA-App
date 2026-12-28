@@ -15,8 +15,8 @@ impl Main {
         let library = &self.store.library;
         match self.dock {
             Dock::Compare => {
-                let Some(fit) = self.fit.as_ref().and_then(|id| library.fits.get(id)) else { return self.scenarios.clear() };
-                let mut scenarios = compare::scenarios(library, fit, self.picked, self.preview, self.how, self.question);
+                let Some(fit) = self.document() else { return self.scenarios.clear() };
+                let mut scenarios = compare::scenarios(library, &fit, self.picked, self.preview, self.how, self.question);
                 let requests = compare::requests(library, &scenarios);
                 self.dock_calculation = cx.spawn(async move |this, cx| {
                     let scenarios = cx.background_executor().spawn(async move {
@@ -29,16 +29,16 @@ impl Main {
                 });
             }
             Dock::Fits => {
-                let requests: Vec<_> = self.columns().into_iter().map(|id| { let request = stats::request(library, &id); (id, request) }).collect();
+                let requests: Vec<_> = self.columns().into_iter().map(|key| { let request = stats::request_of(library, &key); (key, request) }).collect();
                 self.dock_calculation = cx.spawn(async move |this, cx| {
                     let results = cx.background_executor().spawn(async move {
-                        requests.into_iter().map(|(id, request)| (id, request.and_then(|request| stats::run(&request)))).collect()
+                        requests.into_iter().map(|(key, request)| (key, request.and_then(|request| stats::run(&request)))).collect()
                     }).await;
                     let _ = this.update(cx, |this, cx| { this.compared_results = results; cx.notify(); });
                 });
             }
             Dock::Graph => {
-                let (graph, requests) = (self.graph, self.columns().iter().map(|id| stats::request(library, id)).collect::<Vec<_>>());
+                let (graph, requests) = (self.graph, self.columns().iter().map(|key| stats::request_of(library, key)).collect::<Vec<_>>());
                 self.dock_calculation = cx.spawn(async move |this, cx| {
                     let lines = cx.background_executor().spawn(async move { graph.lines(&requests) }).await;
                     let _ = this.update(cx, |this, cx| { this.lines = lines.into_iter().map(|line| line.map(Rc::from)).collect(); cx.notify(); });
@@ -57,8 +57,9 @@ impl Main {
     }
 
     /// The fits side by side: the open one first.
-    fn columns(&self) -> Vec<String> {
-        self.fit.iter().chain(self.compared.iter().filter(|id| self.fit.as_ref() != Some(id))).cloned().collect()
+    fn columns(&self) -> Vec<Key> {
+        let open = self.key();
+        open.iter().chain(self.compared.iter().filter(|key| open.as_ref() != Some(key))).cloned().collect()
     }
 
     pub(super) fn show_dock(&mut self, dock: Dock, cx: &mut Context<Self>) {
@@ -76,9 +77,11 @@ impl Main {
         self.show_dock(Dock::Compare, cx);
     }
 
-    pub(super) fn compare_with(&mut self, id: String, cx: &mut Context<Self>) {
-        if !self.compared.contains(&id) && self.compared.len() < MOST_COMPARED {
-            self.compared.push(id);
+    pub(super) fn compare_with(&mut self, keys: impl IntoIterator<Item = Key>, cx: &mut Context<Self>) {
+        for key in keys {
+            if !self.compared.contains(&key) && self.compared.len() < MOST_COMPARED {
+                self.compared.push(key);
+            }
         }
         let dock = if self.dock == Dock::Graph { Dock::Graph } else { Dock::Fits };
         self.show_dock(dock, cx);
@@ -90,7 +93,7 @@ impl Main {
         v_flex().w_full().when(self.dock_open, |view| view.size_full()).bg(colors::panel()).border_t_1().border_color(colors::line())
             .child(h_flex().w_full().flex_none().border_b_1().border_color(colors::line()).pr(px(5.))
                 .child(head("dock-compare", t("What if", "对比栏"), Dock::Compare, cx)).child(head("dock-fits", t("Compare fits", "配置对比"), Dock::Fits, cx))
-                .child(head("dock-graph", t("Graphs", "图表"), Dock::Graph, cx)).child(head("dock-fleet", t("Fleet", "舰队"), Dock::Fleet, cx)).child(head("dock-history", t("History", "历史"), Dock::History, cx)).child(div().flex_1())
+                .child(head("dock-graph", t("Graphs", "图表"), Dock::Graph, cx)).child(head("dock-fleet", t("Fleet", "舰队"), Dock::Fleet, cx)).child(head("dock-history", t("Versions", "历史版本"), Dock::History, cx)).child(div().flex_1())
                 .child(mini("dock-toggle", if self.dock_open { t("Hide ▾", "收起 ▾") } else { t("Show ▴", "展开 ▴") }).on_click(cx.listener(|this, _, _, cx| {
                     this.dock_open = !this.dock_open;
                     this.calculate_dock(cx);
@@ -108,13 +111,14 @@ impl Main {
     fn compare_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let question = |id: &'static str, label: &'static str, question: Question, cx: &mut Context<Self>| choice_button(id, label, self.question == question)
             .on_click(cx.listener(move |this, _, _, cx| { this.question = question; this.calculate_dock(cx); cx.notify(); }));
-        let item = self.preview.or_else(|| model::item_at(&self.store.library.fits.get(self.fit.as_ref()?)?.fit, self.picked?));
+        let item = self.preview.or_else(|| model::item_at(&self.document()?.fit, self.picked?));
         let metrics = compare::columns(item.map_or(catalog::Role::General, catalog::role));
         let base = self.fit_result.as_ref().and_then(|result| result.as_ref().ok());
         let module = self.picked.filter(|picked| picked.list == model::List::Module).map(|picked| picked.index);
         let hint = match (self.question, self.picked, self.scenarios.is_empty()) {
             (_, _, false) => None,
             (Question::Variations, None, _) => Some(t("Click a module to see the numbers with every other version of it. One click on a market item previews it here too.", "点一件装备，这里列出它的其他版本换上去以后的数值。单击市场里的物品也会先在这里预览。")),
+            (Question::Alternatives, ..) => Some(t("Nothing here has an alternative yet. Right-click an item of the fit to add one, or use + Alt next to its variations.", "还没有写可替代的装备。在装备上点右键添加，或者在“其他版本”里点“+可替代”。")),
             (Question::Charges, _, _) => Some(t("Click a module that uses ammo to see the numbers with every charge.", "点一件用弹药的装备，这里列出每种弹药的数值。")),
             _ => Some(t("Nothing else to compare", "没有别的可以比")),
         };
@@ -122,7 +126,7 @@ impl Main {
         const NUMBER: f32 = 100.;
         v_flex().size_full()
             .child(h_flex().w_full().flex_none().gap(px(3.)).px(px(6.)).py(px(4.))
-                .child(question("ask-variations", t("Variations", "其他版本"), Question::Variations, cx)).child(question("ask-charges", t("Ammo", "弹药"), Question::Charges, cx))
+                .child(question("ask-variations", t("Variations", "其他版本"), Question::Variations, cx)).child(question("ask-alternatives", t("Alternatives", "可替代"), Question::Alternatives, cx)).child(question("ask-charges", t("Ammo", "弹药"), Question::Charges, cx))
                 .child(question("ask-offline", t("Switch one off", "关掉一件"), Question::Offline, cx)).child(question("ask-characters", t("Other skills", "换技能"), Question::Characters, cx))
                 .children(item.map(|item| div().ml(px(8.)).text_color(colors::muted()).truncate().child(catalog::name(item)))))
             .children(hint.map(|hint| muted(hint).px(px(6.))))
@@ -133,11 +137,16 @@ impl Main {
                         .children(metrics.iter().map(|metric| number_cell(NUMBER, metric.value(base, module).map_or("—".to_owned(), |value| metric.text(value))))))))
                 .children(self.scenarios.iter().enumerate().map(|(index, scenario)| {
                     let stats = scenario.stats.as_ref().and_then(|stats| stats.as_ref().ok());
+                    let item = scenario.item;
+                    let can_be_alternative = self.question == Question::Variations && self.preview.is_none() && self.picked.is_some();
                     let broken = stats.zip(base).is_some_and(|(stats, base)| stats["violations"].as_array().map_or(0, Vec::len) > base["violations"].as_array().map_or(0, Vec::len));
                     h_flex().id(("scenario", index)).h(px(21.)).px(px(6.)).gap(px(4.)).hover(|row| row.bg(colors::hover()))
                         .child(h_flex().w(px(NAME)).flex_none().gap(px(4.)).child(picture(scenario.item, 16., cx))
                             .child(line(("scenario-name", index), scenario.name.clone()).flex_1().when(broken, |name| name.text_color(colors::bad()))).children(meta_mark(scenario.item))
-                            .child(mini(("apply", index), t("Apply", "应用")).on_click(cx.listener(move |this, _, _, cx| this.apply(index, cx)))))
+                            .child(mini(("apply", index), t("Apply", "应用")).on_click(cx.listener(move |this, _, _, cx| this.apply(index, cx))))
+                            .when(can_be_alternative, |view| view.child(mini(("scenario-alternative", index), t("+ Alt", "+可替代")).on_click(cx.listener(move |this, _, _, cx| if let Some(picked) = this.picked {
+                                this.add_option(picked, item, cx);
+                            })))))
                         .children(metrics.iter().map(|metric| div().flex_none().w(px(NUMBER)).overflow_hidden().child(changed(metric, stats.and_then(|stats| metric.value(stats, scenario.module)), base.and_then(|base| metric.value(base, module))))))
                 }))))
     }
@@ -146,7 +155,8 @@ impl Main {
     fn apply(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(scenario) = self.scenarios.get(index) else { return };
         let (name, fit) = (scenario.name.clone(), scenario.fit.clone());
-        self.store.edit_fit(&fit.id.clone(), |document| { document.fit = fit.fit; document.refs = fit.refs; });
+        let Some(key) = self.key().filter(|key| key.fit == fit.id) else { return };
+        self.store.edit(&key, |document| { document.fit = fit.fit; document.refs = fit.refs; });
         self.preview = None;
         self.tell(tf!("Applied: {name}", "用上了：{name}"), false, cx);
         self.changed(cx);
@@ -156,32 +166,38 @@ impl Main {
     fn compared_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let library = &self.store.library;
         let main = cx.entity().downgrade();
-        let mut others: Vec<_> = library.fits.values().filter(|fit| !self.columns().contains(&fit.id)).map(|fit| (fit.id.clone(), format!("{} · {}", fit.name, catalog::name(fit.fit.ship.type_id)))).collect();
-        others.sort_by(|left, right| left.1.cmp(&right.1));
+        let (columns, open) = (self.columns(), self.key());
+        let mut others: Vec<_> = library.fits.values().flat_map(levels::keys).filter(|key| !columns.contains(key)).filter_map(|key| {
+            let ship = levels::loadout(library, &key)?.fit.ship.type_id;
+            Some((self.fit.as_ref() != Some(&key.fit), format!("{} · {}", levels::title(library, &key)?, catalog::name(ship)), key))
+        }).collect();
+        // What belongs to the open fit comes first.
+        others.sort();
         h_flex().gap(px(4.)).flex_wrap()
-            .children(self.compared.iter().filter(|id| self.fit.as_ref() != Some(id)).enumerate().map(|(index, id)| {
-                let (own, name) = (id.clone(), library.fits.get(id).map(|fit| fit.name.clone()).unwrap_or_default());
-                mini(("compared", index), format!("{name} ✕")).on_click(cx.listener(move |this, _, _, cx| { this.compared.retain(|id| *id != own); this.show_dock(this.dock, cx); }))
+            .children(self.compared.iter().filter(|key| open.as_ref() != Some(key)).enumerate().map(|(index, key)| {
+                let (own, name) = (key.clone(), levels::title(library, key).unwrap_or_default());
+                mini(("compared", index), format!("{name} ✕")).on_click(cx.listener(move |this, _, _, cx| { this.compared.retain(|key| *key != own); this.show_dock(this.dock, cx); }))
             }))
             .child(Button::new("compare-more").xsmall().outline().dropdown_caret(true).label(t("Add a fit", "加一个配置")).disabled(others.is_empty()).dropdown_menu(move |menu, _, _| {
-                others.iter().fold(menu.scrollable(true).max_h(px(420.)), |menu, (id, name)| {
-                    let id = id.clone();
-                    choice(menu, &main, name.clone(), false, move |this, _, cx| this.compare_with(id.clone(), cx))
+                others.iter().fold(menu.scrollable(true).max_h(px(420.)), |menu, (_, name, key)| {
+                    let key = key.clone();
+                    choice(menu, &main, name.clone(), false, move |this, _, cx| this.compare_with([key.clone()], cx))
                 })
             }))
     }
 
     fn fits_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let ids = self.columns();
-        let results: Vec<_> = ids.iter().map(|id| self.compared_results.get(id).and_then(|result| result.as_ref().ok())).collect();
+        let keys = self.columns();
+        let heads: Vec<_> = keys.iter().map(|key| Head::of(&self.store.library, key)).collect();
+        let results: Vec<_> = keys.iter().map(|key| self.compared_results.get(key).and_then(|result| result.as_ref().ok())).collect();
         v_flex().size_full().child(div().px(px(6.)).py(px(4.)).child(self.compared_bar(cx)))
-            .child(div().id("compared").flex_1().min_h_0().w_full().overflow_scrollbar().child(comparison(&self.store.library, &ids, &results, &METRICS.iter().collect::<Vec<_>>(), None, false, cx)))
+            .child(div().id("compared").flex_1().min_h_0().w_full().overflow_scrollbar().child(comparison(&heads, &results, &METRICS.iter().collect::<Vec<_>>(), false, cx)))
     }
 
     fn graph_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let library = &self.store.library;
-        let curves = self.columns().iter().zip(&self.lines).enumerate().filter_map(|(index, (id, line))| Some(Curve {
-            name: library.fits.get(id)?.name.clone().into(), color: colors::series(index), points: line.clone()?,
+        let curves = self.columns().iter().zip(&self.lines).enumerate().filter_map(|(index, (key, line))| Some(Curve {
+            name: levels::title(library, key)?.into(), color: colors::series(index), points: line.clone()?,
         })).collect::<Vec<_>>();
         let empty = curves.is_empty() && !self.lines.is_empty();
         v_flex().size_full().px(px(6.)).py(px(4.)).gap(px(5.))
@@ -201,18 +217,29 @@ pub(super) fn changed(metric: &Metric, value: Option<f64>, base: Option<f64>) ->
     h_flex().justify_end().gap(px(4.)).child(metric.text(value)).children(delta.map(|delta| div().text_size(px(10.)).text_color(color).child(delta)))
 }
 
+/// The head of a column.
+pub(super) struct Head {
+    pub name: String,
+    pub ship: u64,
+    pub recommended: bool,
+}
+
+impl Head {
+    pub fn of(library: &exfa_format::Library, key: &Key) -> Self {
+        Self { name: levels::title(library, key).unwrap_or_default(), ship: levels::loadout(library, key).map_or(0, |open| open.fit.ship.type_id), recommended: false }
+    }
+}
+
 /// Fits as columns, numbers as rows, the best of each row marked. Used by both modes; `large` is for reading from further away.
-pub(super) fn comparison(library: &exfa_format::Library, ids: &[String], results: &[Option<&Value>], metrics: &[&'static Metric], chosen: Option<&String>, large: bool, cx: &App) -> Div {
+pub(super) fn comparison(heads: &[Head], results: &[Option<&Value>], metrics: &[&'static Metric], large: bool, cx: &App) -> Div {
     let (title, width, height) = if large { (150., 190., 34.) } else { (110., 140., 19.) };
     let cell = move || div().map(|cell| if large { cell.flex_1().min_w(px(width)) } else { cell.w(px(width)).flex_none() });
     v_flex().min_w_full().pb(px(6.))
         .child(h_flex().px(px(6.)).py(px(4.)).border_b_1().border_color(colors::line()).child(div().w(px(title)).flex_none())
-            .children(ids.iter().enumerate().map(|(index, id)| {
-                let fit = library.fits.get(id);
-                let ship = fit.map_or(0, |fit| fit.fit.ship.type_id);
-                cell().px(px(6.)).child(h_flex().gap(px(6.)).child(picture(ship, if large { 48. } else { 24. }, cx))
-                    .child(v_flex().flex_1().min_w_0().child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(colors::series(index)).child(fit.map(|fit| fit.name.clone()).unwrap_or_default()))
-                        .child(div().truncate().text_color(colors::muted()).child(if chosen == Some(id) { t("★ Recommended", "★ 推荐").to_owned() } else { catalog::name(ship) }))))
+            .children(heads.iter().enumerate().map(|(index, head)| {
+                cell().px(px(6.)).child(h_flex().gap(px(6.)).child(picture(head.ship, if large { 48. } else { 24. }, cx))
+                    .child(v_flex().flex_1().min_w_0().child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(colors::series(index)).child(head.name.clone()))
+                        .child(div().truncate().text_color(colors::muted()).child(if head.recommended { t("★ Recommended", "★ 推荐").to_owned() } else { catalog::name(head.ship) }))))
             })))
         .children(metrics.iter().enumerate().filter_map(|(row, metric)| {
             let values: Vec<_> = results.iter().map(|result| metric.value((*result)?, None)).collect();

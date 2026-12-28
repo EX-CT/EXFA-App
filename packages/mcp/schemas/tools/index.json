@@ -243,7 +243,7 @@
   {
     "name": "desktop_state",
     "title": "What the user has open",
-    "description": "What the user is looking at in the EXFA Desktop app: the open fit (id, name, EFT text, the selected module), the fits and series of the library, and how your co-pilot session stands (what the user chose or wrote). Look here first when the user says \"this fit\" or \"my fit\".",
+    "description": "What the user is looking at in the EXFA Desktop app: the open fit (id, name, variant, notes, EFT text, the selected module), the collections, sets and fits of the library, and how your co-pilot session stands (what the user chose or wrote). Look here first when the user says \"this fit\" or \"my fit\".",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -265,7 +265,7 @@
   {
     "name": "copilot_ask",
     "title": "Let the user choose",
-    "description": "Ask the user which version of the co-pilot session to keep, and wait for it. They see all options with their numbers and can keep one, keep the original, save all to the series, take over, or write back. A message means they want something else: answer it with copilot_step and ask again.",
+    "description": "Ask the user which version of the co-pilot session to keep, and wait for it. They see all options with their numbers and can keep one, keep the original, save all as variants, take over, or write back. A message means they want something else: answer it with copilot_step and ask again.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,

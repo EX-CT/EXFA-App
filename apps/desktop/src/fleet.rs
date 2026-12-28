@@ -1,10 +1,11 @@
 //! Fleets and opponents: a group document, calculated in one batch.
-use crate::{lang::t, tf};
+use crate::{lang::t, levels::{self, Key}, tf};
 use exfa_format::{
-    compile_group, summarize_group, CompiledGroup, Group, GroupActor, GroupDiagnostic, GroupDiagnosticSeverity, GroupRelation, GroupRelationKind, GroupSide, GroupSummary,
+    compile_group, summarize_group, CompiledGroup, FitDocument, Group, GroupActor, GroupDiagnostic, GroupDiagnosticSeverity, GroupRelation, GroupRelationKind, GroupSide, GroupSummary,
     Library, Presence, ResolveOptions,
 };
 use serde_json::Value;
+use std::borrow::Cow;
 
 pub struct FleetResult {
     pub summary: GroupSummary,
@@ -47,6 +48,7 @@ impl Prepared {
 fn describe(group: &Group, note: &GroupDiagnostic) -> String {
     let actor = note.actor_id.as_ref().and_then(|id| group.actors.iter().find(|actor| &actor.id == id)).and_then(|actor| actor.label.clone());
     let text = match note.code.as_str() {
+        "VARIANT_MISSING" => t("the variant it uses is gone, so it flies the main", "用到的变体已经没有了，先按主体算"),
         "FIT_MISSING" => t("its fit is no longer in the library", "用到的配置已经不在库里"),
         "ATTACK_OVER_ASSIGNED" => t("more ships attack than there are", "分配出去的攻击舰数比实际多"),
         "ITEM_OVER_ASSIGNED" => t("one module is used on too many targets", "同一件装备分配给了太多目标"),
@@ -62,17 +64,25 @@ fn describe(group: &Group, note: &GroupDiagnostic) -> String {
 }
 
 /// What a fit has that could act on other ships: item ids and types.
-pub fn items(document: &exfa_format::FitDocument) -> Vec<(String, u64)> {
+pub fn items(document: &FitDocument) -> Vec<(String, u64)> {
     let fit = &document.fit;
     fit.modules.iter().filter(|module| crate::catalog::states(module.type_id).len() > 2).filter_map(|module| Some((module.id.clone()?, module.type_id)))
         .chain(fit.drones.iter().filter_map(|drones| Some((drones.id.clone()?, drones.type_id))))
         .chain(fit.fighters.iter().filter_map(|fighter| Some((fighter.id.clone()?, fighter.type_id)))).collect()
 }
 
-pub fn add_actor(group: &mut Group, library: &Library, fit: &str, side: GroupSide) {
-    let name = library.fits.get(fit).map(|fit| fit.name.clone()).unwrap_or_default();
+/// The fit a ship of a fleet flies: the main or the variant it names. Without that variant it is the main, as in the calculation.
+pub fn fit_of<'a>(library: &'a Library, actor: &GroupActor) -> Option<Cow<'a, FitDocument>> {
+    levels::loadout(library, &key_of(actor)).or_else(|| levels::loadout(library, &Key::main(&actor.fit_id)))
+}
+pub fn key_of(actor: &GroupActor) -> Key {
+    Key { fit: actor.fit_id.clone(), variant: actor.variant_id.clone() }
+}
+
+pub fn add_actor(group: &mut Group, library: &Library, key: &Key, side: GroupSide) {
+    let name = levels::title(library, key).unwrap_or_default();
     group.actors.push(GroupActor {
-        id: crate::model::new_id(), fit_id: fit.to_owned(), label: Some(name), side: Some(side), count: Some(1.0), ..Default::default()
+        id: crate::model::new_id(), fit_id: key.fit.clone(), variant_id: key.variant.clone(), label: Some(name), side: Some(side), count: Some(1.0), ..Default::default()
     });
 }
 

@@ -190,6 +190,30 @@ button.tiny { font-size: 10px; padding: 0 4px; margin-left: 3px; }
 .fitbrowser .role-badge.cmd { color: var(--acc); border-color: var(--acc); }
 .fitbrowser .lib-newfolder-inline { margin: 2px 0 2px 20px; }
 
+/* main and variants, notes, versions */
+.parts-bar { display: flex; align-items: center; gap: 4px; margin: 2px 0; flex-wrap: wrap; }
+.parts-bar .parts { margin: 0; } .parts-bar .variant-name { width: 140px; }
+.parts-bar select { max-width: 170px; }
+.fithead .fit-place { font-size: 11px; } .fithead .fit-name { min-width: 160px; flex: 0 1 240px; }
+.fit-warning { margin: 2px 0; padding: 2px 6px; color: var(--warn); font-weight: 600; }
+.fit-notes { display: block; width: 100%; text-align: left; background: none; border: none; padding: 1px 4px; margin: 0 0 3px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fit-about { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 4px 16px; align-items: start; }
+.fit-about section { min-width: 0; } .fit-about h4 { display: flex; gap: 6px; align-items: center; } .fit-about h4 .mini { margin-left: auto; }
+.fit-about textarea, .fit-about input:not([type=radio], .inline-edit-input) { display: block; width: 100%; margin: 0 0 4px; box-sizing: border-box; resize: vertical; font: inherit; }
+.fit-about .danger { color: var(--bad); }
+.alt-card { border: 1px solid var(--line); border-radius: 3px; background: var(--panel); margin: 0 0 4px; padding: 1px 4px; }
+.alt-option, .version-row { display: flex; gap: 6px; align-items: center; min-height: 24px; flex-wrap: wrap; }
+.alt-option label { display: inline-flex; gap: 4px; align-items: center; flex: 1 1 180px; min-width: 0; cursor: pointer; }
+.alt-option + .alt-option, .version-row { border-top: 1px solid var(--line); }
+.strip-name small { color: var(--mut); margin-left: 6px; }
+.fitbrowser .lib-fit > .right, .fitbrowser .lib-folder > summary > .right { display: none; }
+.fitbrowser .lib-fit:hover > .right, .fitbrowser .lib-folder > summary:hover > .right, .fitbrowser .lib-group > summary > .right, .fitbrowser .lib-groups > summary > .right { display: inline-flex; }
+.fitbrowser .lib-place-notes { font-size: 11px; padding: 0 4px 2px 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fitbrowser .lib-place-edit { width: calc(100% - 22px); margin: 2px 4px 2px 18px; box-sizing: border-box; }
+.fitbrowser .lib-variant { font-size: 12px; padding: 1px 4px; border-radius: 3px; cursor: pointer; } .fitbrowser .lib-variant:hover { background: var(--panel2); } .fitbrowser .lib-variant.on { color: var(--acc); font-weight: 600; }
+.fitbrowser .lib-variants { font-size: 10px; padding: 0 4px; margin-left: 4px; color: var(--acc2); }
+.cmp-variant { padding-left: 16px; } .fleet-variant { width: 100%; margin-top: 2px; }
+
 /* alternatives / branches (Stage D-4) */
 .fit-area .branchsel { max-width: 130px; }
 .fit-area .diverged { color: var(--warn); font-weight: 700; }

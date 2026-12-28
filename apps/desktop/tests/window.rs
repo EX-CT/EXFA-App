@@ -219,32 +219,60 @@ fn history_compares_and_goes_back(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_series_has_a_page(cx: &mut TestAppContext) {
-    let mut app = App::start("series", cx);
+fn a_collection_has_a_page(cx: &mut TestAppContext) {
+    let mut app = App::start("places", cx);
     app.with(|main, window, cx| main.import(vec![RIFTER_TEXT.to_owned()], window, cx));
     let id = app.main.read_with(app.cx, |main, _| main.fit.clone().unwrap());
-    app.with(|main, _, cx| { main.store.new_version(&id).unwrap(); main.switch(Mode::Workbench, cx); main.save(cx); });
-    app.act(|window, cx| window.click("new-series", cx));
+    app.act(|window, cx| window.click("new-collection", cx));
     app.act(|window, cx| window.input("Bait", cx));
     app.act(|window, cx| window.press("enter", cx));
-    let named = |app: &mut App, name: &str| app.main.read_with(app.cx, |main, _| main.store.library.series.values().find(|own| own.name == name).map(|own| own.id.clone()));
-    assert!(named(&mut app, "New seriesBait").or(named(&mut app, "Bait")).is_some());
-    let (own, second) = app.main.read_with(app.cx, |main, _| {
-        let own = main.store.library.series.values().find(|own| own.members.len() == 2).unwrap();
-        (own.id.clone(), own.members[1].fit_id.clone())
-    });
-    app.with(|main, window, cx| main.open_series(own.clone(), window, cx));
-    // a note is written in its place
-    app.act(|window, cx| window.click(("member-note", 1usize), cx));
-    app.act(|window, cx| window.input("more tank", cx));
+    let place = app.main.read_with(app.cx, |main, _| main.place.clone().unwrap());
+    assert!(place.contains("Bait"), "{place}");
+    app.act(|window, cx| window.click("place-new-set", cx));
+    let set = app.main.read_with(app.cx, |main, _| main.place.clone().unwrap());
+    assert!(set.starts_with(&format!("{place}/")), "{set}");
+    app.with(|main, _, cx| { main.store.file_fit(&id, Some(&set)); main.save(cx); main.switch(Mode::Workbench, cx); });
+    // the page of the collection shows what is in its sets
+    app.act(|window, cx| window.click("place-above", cx));
+    app.act(|window, cx| window.click(("place-fit", 1usize), cx));
+    app.main.read_with(app.cx, |main, _| assert_eq!((main.fit.as_ref(), main.place.as_ref()), (Some(&id), None)));
+    app.with(|main, window, cx| main.show_place(set.clone(), window, cx));
+    app.act(|window, cx| window.click("place-dissolve", cx));
+    app.main.read_with(app.cx, |main, _| assert_eq!((main.store.library.fits[&id].folder.as_deref(), main.place.as_ref()), (Some(place.as_str()), None)));
+}
+
+#[gpui_kit::test]
+fn variants_versions_and_alternatives_at_the_fit(cx: &mut TestAppContext) {
+    let mut app = App::start("levels", cx);
+    app.with(|main, window, cx| main.import(vec![RIFTER_TEXT.to_owned()], window, cx));
+    let id = app.main.read_with(app.cx, |main, _| main.fit.clone().unwrap());
+    let before = app.dps();
+    // a variant is named, changed and kept apart from the main
+    app.act(|window, cx| window.click("new-variant", cx));
+    app.act(|window, cx| window.input("Bait", cx));
     app.act(|window, cx| window.press("enter", cx));
-    app.main.read_with(app.cx, |main, _| assert_eq!(main.store.library.series[&own].members[1].note.as_deref(), Some("more tank")));
-    // a member opens in the workbench
-    app.act(|window, cx| window.click(("member", 1usize), cx));
-    app.main.read_with(app.cx, |main, _| assert_eq!((&main.fit, &main.series), (&Some(second.clone()), &None)));
-    app.with(|main, window, cx| main.open_series(own.clone(), window, cx));
-    app.act(|window, cx| window.click("series-delete", cx));
-    app.main.read_with(app.cx, |main, _| assert_eq!((main.store.library.series.len(), main.store.library.fits.len()), (1, 2)));
+    app.act(|window, cx| window.click(("module-remove", 0usize), cx));
+    assert!(app.dps() < before);
+    app.act(|window, cx| window.click("release", cx));
+    app.main.read_with(app.cx, |main, _| {
+        let own = &main.store.library.fits[&id].variants[0];
+        assert!(own.name.contains("Bait") && own.versions.len() == 1 && main.versions.iter().any(|version| version.kept.is_some()), "{}", own.name);
+    });
+    app.act(|window, cx| window.click(("part", 0usize), cx));
+    assert!((app.dps() - before).abs() < 0.1);
+    app.main.read_with(app.cx, |main, _| assert_eq!(main.variant, None));
+    // another gun as an alternative, from the list of variations
+    app.act(|window, cx| window.click(("versions", 0usize), cx));
+    app.act(|window, cx| window.click(("scenario-alternative", 0usize), cx));
+    app.act(|window, cx| window.click("side-about", cx));
+    app.act(|window, cx| window.click(("option", 2usize), cx));
+    app.main.read_with(app.cx, |main, _| {
+        let fit = &main.store.library.fits[&id];
+        assert_eq!((fit.alternatives.len(), fit.fit.modules[0].type_id), (1, fit.alternatives[0].options[1].type_id));
+    });
+    app.act(|window, cx| window.click("compare-variants", cx));
+    app.with(|main, window, cx| main.undo(window, cx));
+    app.main.read_with(app.cx, |main, _| assert_eq!(main.store.library.fits[&id].fit.modules[0].type_id, main.store.library.fits[&id].alternatives[0].options[0].type_id));
 }
 
 #[gpui_kit::test]
@@ -285,14 +313,14 @@ fn an_agent_changes_a_fit_and_the_user_decides(cx: &mut TestAppContext) {
     });
     assert_eq!(state(&app)["copilot"]["done"]["option"], "A");
     assert!(!copilot::file(&app.folder).exists());
-    // the next time everything goes into the series
+    // the next time everything becomes a variant
     write("2", "t", false);
     for _ in 0..6 { app.settle(); }
     app.act(|window, cx| window.click("save-versions", cx));
     app.main.read_with(app.cx, |main, _| {
-        let own = main.store.library.series.values().next().unwrap();
-        assert_eq!((own.members.len(), main.store.library.fits.len(), own.members[2].from.as_deref()), (3, 3, Some(id.as_str())));
+        let names: Vec<_> = main.store.library.fits[&id].variants.iter().map(|own| own.name.as_str()).collect();
+        assert_eq!((main.store.library.fits.len(), names), (1, vec!["One more gun", "No tank"]));
     });
     app.act(|window, cx| window.click("undo", cx));
-    app.main.read_with(app.cx, |main, _| assert_eq!((main.store.library.series.len(), main.store.library.fits.len()), (0, 1)));
+    app.main.read_with(app.cx, |main, _| assert!(main.store.library.fits[&id].variants.is_empty()));
 }

@@ -397,7 +397,7 @@ const hotkeyMode = await p.$eval('.operation-mode button[aria-pressed="true"]', 
 check('web.e2e.market-hotkey: W selects Replace outside a text field', hotkeyMode.startsWith('Replace'), hotkeyMode);
 await clickText('.operation-mode button', 'Smart');
 const marketSearch = async (name) => {
-  await p.click('.market .search');
+  await p.focus('.market .search'); // not a click: the list may be scrolling to the selected item
   await pressChord('Control', 'a');
   await p.keyboard.press('Backspace');
   await p.type('.market .search', name);
@@ -576,7 +576,7 @@ check('web.e2e.zh-ui: zh-CN UI (dock tabs, stats sections, slots, import/export 
   zhUi.tabs.includes('对比栏') && zhUi.tabs.includes('配置对比') && zhUi.sections.length > 3 && zhIo.includes('导入') && latin(zhAll).length === 0,
   latin(zhAll).join(' | ') || `${zhAll.length} labels`);
 check('web.e2e.whatif-tab-removed: the five-tab dock uses the compare strip and groups tab instead of What-if',
-  zhUi.dockTabs.length === 5 && zhUi.dockTabs.some((x) => x.startsWith('对比栏')) && zhUi.dockTabs.includes('配置组') && !zhUi.dockTabs.some((x) => x.includes('假设分析')),
+  zhUi.dockTabs.length === 5 && zhUi.dockTabs.some((x) => x.startsWith('对比栏')) && zhUi.dockTabs.includes('舰队') && !zhUi.dockTabs.some((x) => x.includes('假设分析')),
   zhUi.dockTabs.join(' | '));
 // ---- fit library (IndexedDB): Pyfa saved-fits database import, folders / tags, rename, duplicate, delete, exports,
 // backup / restore, persistence across reloads, DNA import, migration of the localStorage library ----
@@ -692,7 +692,7 @@ check('web.e2e.library-export-xml-eft: bulk export (one EVE XML with 2 fittings,
   xe?.fits === 2 && (xe.text.match(/<fitting /g) ?? []).length === 2 && /<fittings count="2">/.test(xe.text) && ee?.format === 'eft' && (ee.text.match(/^\[[^\]\n]+, [^\]\n]+\]$/gm) ?? []).length === 2 && lf.filter((f) => f.name === 'Pyfa Svipul').length === 2, xmsg);
 
 // JSON backup -> restore (twice: no duplicates)
-await p.click('.lib-backup');
+await p.$eval('.lib-backup', (el) => el.click());
 const bk = await p.evaluate(() => window.__lastLibraryExport);
 const bkFile = path.join(os.tmpdir(), `e2e-backup-${process.pid}.json`);
 fs.writeFileSync(bkFile, bk?.text ?? '');
