@@ -382,6 +382,17 @@ describe("graphs and passthrough features (engine)", { skip: !haveEngine && "eng
     assert.ok(env.offense.total.weapon_dps > b.offense.total.weapon_dps * 1.5, "small weapon damage bonus");
   });
 
+  test("mcp.features.projected-select: item ids survive normalisation, so a projected fit's select picks its modules", async () => {
+    const webs = { ship: "Rifter", modules: [{ id: "w1", name: "Stasis Webifier II" }, { id: "w2", name: "Stasis Webifier II" }] };
+    const speed = async (select?: Record<string, string[]>) =>
+      (await stats({ projected: [{ kind: "fit", fit: webs, amount: 1, distance_m: 1000, ...(select ? { select } : {}) }] })).navigation.max_velocity;
+    const free = (await stats({})).navigation.max_velocity;
+    const one = await speed({ module_ids: ["w1"] });
+    assert.ok(Math.abs(one / free - 0.4) < 1e-6, `one selected web: ${one} vs ${free}`);
+    assert.ok((await speed()) < one, "without select both webs apply");
+    assert.equal(await speed({ module_ids: ["nope"] }), free, "an unknown id selects nothing");
+  });
+
   test("mcp.features.fleet-overrides: fleet buffs and overrides", async () => {
     const b = await stats({});
     const fleet = await stats({ fleet: { buffs: [{ buff_id: 10, value: 25 }] } });
