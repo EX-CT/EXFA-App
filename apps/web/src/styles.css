@@ -401,3 +401,4 @@ aside.left .leftbody { flex: 1; min-height: 0; overflow: auto; }
 .fleet-role { flex: none; padding: 0 5px; border: 1px solid var(--line2); border-radius: 8px; color: var(--mut); font-size: 11px; }
 .fleet-card-head input[type=number] { appearance: textfield; text-align: center; }
 .fleet-card-head input[type=number]::-webkit-inner-spin-button { display: none; }
+.fleet-cap-out { color: var(--warn); }

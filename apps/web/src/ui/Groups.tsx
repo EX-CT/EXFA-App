@@ -20,7 +20,7 @@ import { t } from '../i18n';
 
 const SIDES: Side[] = ['friendly', 'hostile'];
 /** Key stats on a ship card (same stats paths as the compare strip). */
-const CARD_METRICS = ['dps', 'ehp', 'tank_sustained', 'speed', 'sig', 'cap_stable'];
+const CARD_METRICS = ['dps', 'ehp', 'tank_sustained', 'speed', 'sig'];
 
 /** "text {name}" with its placeholders filled in; the template itself is what gets translated. */
 const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''));
@@ -252,6 +252,9 @@ export function Groups({ ds, lib, groupId, wsId, engine, onLib, onSelect, onOpen
             {CARD_METRICS.map((k) => { const m = metric(k)!; const v = row?.stats ? m.get(row.stats) : null; return (
               <span key={k}><i>{t(m.label)}</i> {v == null ? '—' : fmt(v, m.digits > 1 ? 1 : m.digits)}{m.unit === '%' && v != null ? '%' : ''}</span>
             ); })}
+            {row?.stats?.capacitor && (row.stats.capacitor.stable
+              ? <span><i>{t('Cap stable at')}</i> {fmt(row.stats.capacitor.stable_percent, 0)}%</span>
+              : <span className="fleet-cap-out"><i>{t('Cap lasts')}</i> {row.stats.capacitor.depletes_in_s != null ? seconds(row.stats.capacitor.depletes_in_s) : '—'}</span>)}
           </div>
         )}
         {engagement && (
@@ -320,7 +323,7 @@ export function Groups({ ds, lib, groupId, wsId, engine, onLib, onSelect, onOpen
             })}
           </div>
           {messages(infos).map((s) => <div key={s} className="hint">{s}</div>)}
-          {!!summary?.engagements.length && <div className="hint">{t('Damage counts resistances, range, tracking and signature. The time is an estimate: hit points divided by damage minus sustained repairs.')}</div>}
+          {!!summary?.engagements.length && <div className="hint">{t('Damage counts resistances, range, tracking and signature. The time is an estimate: hit points divided by damage minus sustained repairs. Remote repairs are assumed to keep running, so watch the capacitor of the ships that give them.')}</div>}
         </>
       )}
     </div>

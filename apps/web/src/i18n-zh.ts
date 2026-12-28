@@ -361,7 +361,7 @@ export const ZH: Record<string, string> = {
   'Holds': '撑得住',
   'Dies in about {time}': '约 {time} 后被击毁',
   'This engine cannot calculate groups.': '此引擎不支持配置组计算。',
-  'Damage counts resistances, range, tracking and signature. The time is an estimate: hit points divided by damage minus sustained repairs.': '伤害已计入抗性、距离、跟踪和信号半径。击毁时间为估算值：血量 ÷（伤害 − 持续维修量）。',
+  'Damage counts resistances, range, tracking and signature. The time is an estimate: hit points divided by damage minus sustained repairs. Remote repairs are assumed to keep running, so watch the capacitor of the ships that give them.': '伤害已计入抗性、距离、跟踪和信号半径。击毁时间为估算值：血量 ÷（伤害 − 持续维修量）。这里假设远程维修不会中断，所以请留意后勤舰的电容。',
   '{actor}: its fit is no longer in the library.': '{actor}：配置库里已经没有这个配置。',
   '{actor}: the number of ships must be a whole number from 1.': '{actor}：舰船数量必须是不小于 1 的整数。',
   '{source}: a selected item is no longer on the fit.': '{source}：选中的装备已不在该配置上。',
@@ -373,7 +373,7 @@ export const ZH: Record<string, string> = {
   '{source}: a single ship cannot act on itself.': '{source}：单艘舰船不能作用于自己。',
   '{source}: what others project on it does not change what it projects itself.': '{source}：别人投射给它的效果，不会改变它自己投射出去的效果。',
   '{actor}: boosters and projected fits saved on the fit are not used here; add them to the group instead.': '{actor}：配置里自带的加成舰和投射配置在这里不生效，请把它们加进配置组。',
-  'Distance': '距离',
+  'Distance': '距离', 'Cap lasts': '电容可撑',
   'New group': '新建配置组', 'Computing…': '计算中…',
   
   'Name': '名称', 'Notes': '备注', 'Label': '标签', 
