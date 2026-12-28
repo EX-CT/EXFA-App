@@ -1,5 +1,5 @@
-//! Chinese names the engine does not carry: market groups, item groups, attributes with their units.
-//! Written as one line per name: kind, id, parent or unit, name.
+//! Names the engine does not carry, in English and Chinese: market groups, item groups, attributes with their units.
+//! Written as one line per name: kind, id, parent (market groups), English, Chinese.
 use serde_json::Value;
 use std::{env, fmt::Write, fs, io::Read, path::Path};
 
@@ -14,8 +14,8 @@ fn main() {
     let data: Value = serde_json::from_str(&text).expect("dataset is not JSON");
     let chinese = &data["names_i18n"]["zh"];
     let name = |table: &str, id: &str, own: &Value| {
-        let text = chinese[table][id].as_str().or(own["display"].as_str()).or(own["name"].as_str()).unwrap_or_default();
-        text.replace(['\t', '\n', '\r'], " ")
+        let english = own["display"].as_str().or(own["name"].as_str()).unwrap_or_default();
+        [english, chinese[table][id].as_str().unwrap_or(english)].map(|text| text.replace(['\t', '\n', '\r'], " ")).join("\t")
     };
     let records = |table: &str| data[table].as_object().cloned().unwrap_or_default();
     let mut out = String::new();
@@ -28,7 +28,8 @@ fn main() {
     for (id, attribute) in records("attributes") {
         if attribute["published"] == true {
             let unit = attribute["unit"].as_u64().map(|unit| unit.to_string()).unwrap_or_default();
-            writeln!(out, "a\t{id}\t{}\t{}", name("units", &unit, &data["units"][&unit]), name("attributes", &id, &attribute)).unwrap();
+            writeln!(out, "a\t{id}\t\t{}", name("attributes", &id, &attribute)).unwrap();
+            writeln!(out, "u\t{id}\t\t{}", name("units", &unit, &data["units"][&unit])).unwrap();
         }
     }
     fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("names.tsv"), out).unwrap();

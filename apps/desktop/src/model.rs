@@ -1,5 +1,5 @@
 //! Changes to fits. Every function takes a document and leaves the library folder and the screen to others.
-use crate::catalog::{self, Kind};
+use crate::{catalog::{self, Kind}, lang::t, tf};
 use exfa_format::{
     Character, DamagePattern, Fit, FitCargo, FitDocument, FitDrone, FitFighter, FitModule, FitRefs, InstallOptions, Library, ModState, Presence, Slot,
     TargetProfile,
@@ -15,20 +15,20 @@ pub fn now() -> String {
 
 /// The records every EXFA program knows; they are never stored in a library folder.
 pub fn add_builtins(library: &mut Library) {
-    for (id, name, level) in [("all5", "全部技能 5 级", 5), ("all4", "全部技能 4 级", 4), ("all0", "没有技能", 0)] {
+    for (id, name, level) in [("all5", t("All skills V", "全部技能 5 级"), 5), ("all4", t("All skills IV", "全部技能 4 级"), 4), ("all0", t("No skills", "没有技能"), 0)] {
         library.characters.insert(id.to_owned(), Character {
             id: id.to_owned(), name: name.to_owned(), default_level: level, builtin: Some(true), ..Default::default()
         });
     }
-    let damage = [("uniform", "平均伤害", [25.0; 4]), ("em", "电磁", [100.0, 0.0, 0.0, 0.0]), ("thermal", "热能", [0.0, 100.0, 0.0, 0.0]),
-        ("kinetic", "动能", [0.0, 0.0, 100.0, 0.0]), ("explosive", "爆炸", [0.0, 0.0, 0.0, 100.0])];
+    let damage = [("uniform", t("Uniform", "平均伤害"), [25.0; 4]), ("em", t("EM", "电磁"), [100.0, 0.0, 0.0, 0.0]), ("thermal", t("Thermal", "热能"), [0.0, 100.0, 0.0, 0.0]),
+        ("kinetic", t("Kinetic", "动能"), [0.0, 0.0, 100.0, 0.0]), ("explosive", t("Explosive", "爆炸"), [0.0, 0.0, 0.0, 100.0])];
     for (id, name, [em, thermal, kinetic, explosive]) in damage {
         library.damage_patterns.insert(id.to_owned(), DamagePattern {
             id: id.to_owned(), name: name.to_owned(), em, thermal, kinetic, explosive, builtin: Some(true), ..Default::default()
         });
     }
-    let targets = [("none", "理想目标", None), ("frigate", "护卫舰", Some([35.0, 400.0, 40.0])), ("cruiser", "巡洋舰", Some([125.0, 250.0, 150.0])),
-        ("battleship", "战列舰", Some([400.0, 100.0, 400.0]))];
+    let targets = [("none", t("Ideal target", "理想目标"), None), ("frigate", t("Frigate", "护卫舰"), Some([35.0, 400.0, 40.0])), ("cruiser", t("Cruiser", "巡洋舰"), Some([125.0, 250.0, 150.0])),
+        ("battleship", t("Battleship", "战列舰"), Some([400.0, 100.0, 400.0]))];
     for (id, name, size) in targets {
         let field = |index: usize| size.map_or(Presence::Missing, |size: [f64; 3]| Presence::Value(size[index]));
         library.target_profiles.insert(id.to_owned(), TargetProfile {
@@ -107,12 +107,12 @@ pub fn import_text(text: &str) -> Result<Vec<FitDocument>, String> {
         return Err(message.to_owned());
     }
     let fits: Vec<FitDocument> = read["fits"].as_array().into_iter().flatten().filter_map(from_request).collect();
-    if fits.is_empty() { Err("里面没有配置".to_owned()) } else { Ok(fits) }
+    if fits.is_empty() { Err(t("there is no fit in it", "里面没有配置").to_owned()) } else { Ok(fits) }
 }
 
 fn from_request(request: &Value) -> Option<FitDocument> {
     let ship = request["ship"]["type_id"].as_u64()?;
-    let mut document = new_fit(ship, request["name"].as_str().filter(|name| !name.is_empty()).unwrap_or("导入的配置"));
+    let mut document = new_fit(ship, request["name"].as_str().filter(|name| !name.is_empty()).unwrap_or(t("Imported fit", "导入的配置")));
     document.notes = request["notes"].as_str().filter(|notes| !notes.is_empty()).map(str::to_owned);
     if let Some(mode) = request["ship"]["mode_type_id"].as_u64() {
         document.fit.ship.mode_type_id = Presence::Value(mode);
@@ -159,7 +159,7 @@ fn from_request(request: &Value) -> Option<FitDocument> {
 pub fn eft_text(library: &Library, id: &str) -> Result<String, String> {
     let request = exfa_format::resolve(library, id).map_err(|error| error.message)?;
     let text = exfa_formats::format_export(&json!({ "fit": request, "name": library.fits[id].name, "format": "eft" }), None);
-    text["text"].as_str().map(str::to_owned).ok_or_else(|| text["error"]["message"].as_str().unwrap_or("无法导出").to_owned())
+    text["text"].as_str().map(str::to_owned).ok_or_else(|| text["error"]["message"].as_str().unwrap_or(t("It cannot be exported", "无法导出")).to_owned())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,7 +215,7 @@ pub fn place(fit: &mut Fit, picked: Option<Picked>, item: u64, how: How) -> Resu
             let chosen = row(List::Module).filter(|index| *index < fit.modules.len());
             let fits = chosen.is_some_and(|index| catalog::slot(item).is_some() && slot_of(&fit.modules[index]) == catalog::slot(item));
             if how == How::Replace && !fits {
-                return Err(if chosen.is_some() { "槽位不同，换不了" } else { "先选中一件同槽位的装备" }.to_owned());
+                return Err(if chosen.is_some() { t("That goes into a different slot", "槽位不同，换不了") } else { t("First select a module in the same kind of slot", "先选中一件同槽位的装备") }.to_owned());
             }
             if let (Some(index), true, true) = (chosen, fits, how != How::Add) {
                 let before = catalog::name(fit.modules[index].type_id);
@@ -231,7 +231,7 @@ pub fn place(fit: &mut Fit, picked: Option<Picked>, item: u64, how: How) -> Resu
                     }
                     module.mutation = Presence::Missing;
                 }
-                return Ok(format!("{before} 换成了 {name}"));
+                return Ok(tf!("{before} replaced with {name}", "{before} 换成了 {name}"));
             }
         }
         Kind::Charge if how != How::Add => {
@@ -239,14 +239,14 @@ pub fn place(fit: &mut Fit, picked: Option<Picked>, item: u64, how: How) -> Resu
                 for index in together(fit, index) {
                     fit.modules[index].charge_type_id = Presence::Value(item);
                 }
-                return Ok(format!("装上了 {name}"));
+                return Ok(tf!("Loaded {name}", "装上了 {name}"));
             }
         }
         Kind::Drone if how != How::Add => {
             if let Some(drones) = row(List::Drone).and_then(|index| fit.drones.get_mut(index)) {
                 let before = catalog::name(std::mem::replace(&mut drones.type_id, item));
                 drones.mutation = Presence::Missing;
-                return Ok(format!("{before} 换成了 {name}"));
+                return Ok(tf!("{before} replaced with {name}", "{before} 换成了 {name}"));
             }
         }
         Kind::Fighter if how != How::Add => {
@@ -254,12 +254,12 @@ pub fn place(fit: &mut Fit, picked: Option<Picked>, item: u64, how: How) -> Resu
                 let before = catalog::name(std::mem::replace(&mut fighter.type_id, item));
                 let most = catalog::attribute(item, exfa_core::data::a::fighterSquadronMaxSize).unwrap_or(1.0) as u64;
                 fighter.quantity = fighter.quantity.min(most);
-                return Ok(format!("{before} 换成了 {name}"));
+                return Ok(tf!("{before} replaced with {name}", "{before} 换成了 {name}"));
             }
         }
         _ => {}
     }
-    if add_item(fit, item) { Ok(format!("加上了 {name}")) } else { Err(format!("{name} 不能装在这里")) }
+    if add_item(fit, item) { Ok(tf!("Added {name}", "加上了 {name}")) } else { Err(tf!("{name} does not fit here", "{name} 不能装在这里")) }
 }
 
 /// Puts the loose modules of this type into one group, or takes the group apart again.

@@ -50,7 +50,10 @@ Transports: **stdio**, and **Streamable HTTP** (`--http`; stateless, `POST /mcp`
 | `browse_market` | the in-game market tree: roots, a group by id / name / `a/b/c` path, `depth`, `meta_groups` filter (`T1`, `T2`, `Faction` …), item counts. `get_type` also shows an item's market path and its meta variations |
 | `list_graphs` | the engine's graphs (Pyfa graph set: DPS/volley vs range, applied DPS vs target speed/signature, cap, speed/distance vs time, warp, EHP/RPS, lock time …) with their axes, defaults and whether they need a target |
 | `compute_graph` | one graph for a fit: `x` (`values` or `from`/`to`/`points`), the y series, a `target` (profile preset or object, or a target fit given as `fit`/`eft`/`dna`), graph params. Returns the series and a min/max/at-x summary (`table` for the raw points) |
-| `show` | puts a page in front of the user in [EXFA Desktop](../../apps/desktop): headline, text, fits, comparisons, graphs, a fleet against its opponents; the app calculates the numbers and reports what it could not show. Only there when `EXFA_LIBRARY` names the app's library folder |
+| `desktop_state` | what the user has open in [EXFA Desktop](../../apps/desktop): the fit as EFT, the selected module, fits and series of the library. Like the next three only there when `EXFA_LIBRARY` names the app's library folder |
+| `copilot_step` | changes a fit in front of the user: the app plays each step on a draft and returns numbers and problems of every version; the fit itself stays as it is |
+| `copilot_ask` | lets the user choose between the versions and waits for the answer, or for what they write |
+| `show` | puts a page in front of the user in [EXFA Desktop](../../apps/desktop): headline, text, fits, comparisons, graphs, a fleet against its opponents; the app calculates the numbers and reports what it could not show |
 | `get_prices` | prices for types by id or name, from ESI (universe average) or Fuzzwork (trade-hub sell/buy), with source and age |
 | `load_prices` | load / update the engine's injected price file (docs/23 file layer, = `exfa --prices FILE`): path, URL, or `latest` (newest EX-CT/EXFA-Data `prices-*` release); `clear: true`; no arguments = status. Later results say `provenance.price_source: "file"` |
 | `price_fit` | Pyfa-style price panel. With a docs/23 engine the engine prices the fit: the MCP injects the market table (+ your own `isk`) as `prices.isk` and passes `price_overrides`; the answer is the engine's price block (total, sections, per-item lines with source, missing). Older engines: legacy MCP sum (`priced_by: "mcp-legacy"`) |
@@ -152,7 +155,7 @@ npm ci && npm run build
 | `EXFA_PRICE_TTL_S` | `3600` | price cache lifetime (ESI: its `Expires` header wins) |
 | `EXFA_PRICES` | – | injected price file loaded into the engine at start: path / URL of an eve-price-snapshot v1 or `{type_id: isk}` map, or `latest` (newest EX-CT/EXFA-Data release, cached in `<price cache>/snapshots`; offline: the newest cached one). A bad path / URL stops the server; `latest` without network or cache only warns |
 | `EXFA_PRICES_REPO` | `EX-CT/EXFA-Data` | releases used by `latest` |
-| `EXFA_LIBRARY` | – | library folder of EXFA Desktop (the path in its top right corner); adds the tool `show` |
+| `EXFA_LIBRARY` | – | library folder of EXFA Desktop (the path in its top right corner); adds `show`, `desktop_state`, `copilot_step` and `copilot_ask` |
 | `EXFA_OFFLINE` | – | `1` = never fetch prices; use the cache whatever its age (answers are marked stale) |
 | `EXFA_USER_AGENT` | names this project | User-Agent for ESI / Fuzzwork; add your contact (ESI etiquette) |
 | `EXFA_ESI_URL` / `EXFA_FUZZWORK_URL` | public endpoints | override the price endpoints (mirrors, tests) |

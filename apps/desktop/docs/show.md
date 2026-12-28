@@ -10,12 +10,12 @@ An agent puts a page in front of the user by writing one file into the library f
 Agents with the EXFA MCP server use its tool `show` (set `EXFA_LIBRARY` to the library folder) and need not know this format.
 
 The app looks at the file about once a second. A new page opens by itself, unless the user is working in the window at that moment; then
-the button 展示 gets a dot. Write the file under another name and rename it, so that the app never reads half a page. Take a new `id` for
-each page: `shown.json` with that `id` means the page was displayed. `problems` lists, in Chinese, what could not be shown and what is
+the button Show gets a dot. Write the file under another name and rename it, so that the app never reads half a page. Take a new `id` for
+each page: `shown.json` with that `id` means the page was displayed. `problems` lists, in the language of the program, what could not be shown and what is
 wrong with the fits.
 
 **The page holds no numbers.** It names fits, and the app calculates them with its own engine and the user's default character. Looking
-at a page does not change the library; the user can take a fit over with 在工作台打开.
+at a page does not change the library; the user can take a fit over with "Open in the workbench".
 
 ```json
 {

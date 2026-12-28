@@ -1,4 +1,5 @@
 //! Names and fitting rules of the items, read from the game data inside the engine.
+use crate::{lang::{self, t, Lang}, tf};
 use exfa_core::data;
 use exfa_format::{ModState, Slot};
 use serde_json::{json, Value};
@@ -24,12 +25,16 @@ pub fn attribute(id: u64, attribute: u16) -> Option<f64> {
     data::type_attr(index(id)?, attribute)
 }
 
-/// Chinese name, English where the game has none.
+/// The name in the language of the interface; English where the game has no Chinese one.
 pub fn name(id: u64) -> String {
     match index(id) {
-        Some(ix) => data::type_name_zh(ix).unwrap_or_else(|| data::type_name(ix)).to_owned(),
-        None => format!("未知物品 {id}"),
+        Some(ix) => name_at(ix).to_owned(),
+        None => tf!("Unknown item {id}", "未知物品 {id}"),
     }
+}
+
+fn name_at(ix: usize) -> &'static str {
+    if lang::now() == Lang::Chinese { data::type_name_zh(ix).unwrap_or_else(|| data::type_name(ix)) } else { data::type_name(ix) }
 }
 
 pub fn english_name(id: u64) -> &'static str {
@@ -124,26 +129,32 @@ pub fn modes(ship: u64) -> Vec<u64> {
         .map(|ix| u64::from(data::type_id_at(ix))).collect()
 }
 
+/// English and Chinese.
+type Pair = (&'static str, &'static str);
+
 /// Names of market groups, item groups and attributes (see build.rs).
 struct Names {
     /// Parent (0 for the top) and name.
-    market: HashMap<u32, (u32, &'static str)>,
-    groups: HashMap<u32, &'static str>,
-    /// Unit and name.
-    attributes: HashMap<u16, (&'static str, &'static str)>,
+    market: HashMap<u32, (u32, Pair)>,
+    groups: HashMap<u32, Pair>,
+    attributes: HashMap<u32, Pair>,
+    /// By attribute.
+    units: HashMap<u32, Pair>,
 }
 
 fn names() -> &'static Names {
     static NAMES: OnceLock<Names> = OnceLock::new();
     NAMES.get_or_init(|| {
-        let mut names = Names { market: HashMap::new(), groups: HashMap::new(), attributes: HashMap::new() };
+        let mut names = Names { market: HashMap::new(), groups: HashMap::new(), attributes: HashMap::new(), units: HashMap::new() };
         for line in include_str!(concat!(env!("OUT_DIR"), "/names.tsv")).lines() {
             let mut parts = line.split('\t');
-            let (Some(kind), Some(id), Some(extra), Some(name)) = (parts.next(), parts.next().and_then(|id| id.parse::<u32>().ok()), parts.next(), parts.next()) else { continue };
+            let (Some(kind), Some(id), Some(parent), Some(english), Some(chinese)) = (parts.next(), parts.next().and_then(|id| id.parse::<u32>().ok()), parts.next(), parts.next(), parts.next()) else { continue };
+            let name = (english, chinese);
             match kind {
-                "m" => { names.market.insert(id, (extra.parse().unwrap_or(0), name)); }
+                "m" => { names.market.insert(id, (parent.parse().unwrap_or(0), name)); }
                 "g" => { names.groups.insert(id, name); }
-                _ => { names.attributes.insert(id as u16, (extra, name)); }
+                "a" => { names.attributes.insert(id, name); }
+                _ => { names.units.insert(id, name); }
             }
         }
         names
@@ -151,7 +162,7 @@ fn names() -> &'static Names {
 }
 
 pub fn group_name(id: u64) -> &'static str {
-    index(id).and_then(|ix| names().groups.get(&data::ty(ix).group).copied()).unwrap_or_default()
+    index(id).and_then(|ix| names().groups.get(&data::ty(ix).group)).map(|name| t(name.0, name.1)).unwrap_or_default()
 }
 
 /// How an item differs from the plain version: a short mark and what it stands for.
@@ -213,13 +224,13 @@ pub fn quick_attributes(id: u64) -> Vec<(&'static str, String)> {
     QUICK.iter().filter_map(|key| {
         let attribute = data::attr_by_name(key)?;
         let value = data::type_attr(index(id)?, attribute).filter(|value| *value != 0.0)?;
-        let (unit, name) = names().attributes.get(&attribute).copied()?;
+        let (name, unit) = (names().attributes.get(&u32::from(attribute))?, names().units.get(&u32::from(attribute)).copied().unwrap_or_default());
         // The game stores times in milliseconds and shows seconds.
         let value = if matches!(*key, "rateOfFire" | "duration") { value / 1000.0 } else { value };
         // Counts have an English word for a unit.
-        let unit = if unit == "Fitting slots" { "" } else { unit };
+        let unit = if unit.0 == "Fitting slots" { "" } else { t(unit.0, unit.1) };
         let digits = if value.fract() == 0.0 { 0 } else { 2 };
-        Some((name, format!("{} {unit}", crate::stats::text(value, digits)).trim().to_owned()))
+        Some((t(name.0, name.1), format!("{} {unit}", crate::stats::text(value, digits)).trim().to_owned()))
     }).collect()
 }
 
@@ -229,6 +240,7 @@ pub enum MarketRow {
     Item { id: u64, depth: usize },
 }
 
+/// The market in the order of one language.
 struct Market {
     /// Groups below a group, by name; 0 is the top.
     children: HashMap<u32, Vec<u32>>,
@@ -236,14 +248,15 @@ struct Market {
 }
 
 fn market() -> &'static Market {
-    static MARKET: OnceLock<Market> = OnceLock::new();
-    MARKET.get_or_init(|| {
+    static MARKETS: [OnceLock<Market>; 2] = [OnceLock::new(), OnceLock::new()];
+    let lang = lang::now();
+    MARKETS[usize::from(lang == Lang::Chinese)].get_or_init(|| {
         let mut market = Market { children: HashMap::new(), items: HashMap::new() };
         for (&id, &(parent, _)) in &names().market {
             market.children.entry(parent).or_default().push(id);
         }
         for children in market.children.values_mut() {
-            children.sort_by_key(|id| names().market[id].1);
+            children.sort_by_key(|id| group_title(*id));
         }
         for ix in (0..data::type_count()).filter(|&ix| data::type_published(ix)) {
             let id = u64::from(data::type_id_at(ix));
@@ -256,6 +269,10 @@ fn market() -> &'static Market {
         }
         market
     })
+}
+
+fn group_title(id: u32) -> &'static str {
+    names().market.get(&id).map(|(_, name)| t(name.0, name.1)).unwrap_or_default()
 }
 
 /// The market tree as far as it is unfolded. `kinds` limits it to some kinds of items; empty means all.
@@ -272,7 +289,7 @@ pub fn market_rows(open: &HashSet<u32>, kinds: &[Kind]) -> Vec<MarketRow> {
                 continue;
             }
             let is_open = open.contains(&id);
-            rows.push(MarketRow::Group { id, name: names().market[&id].1, depth, open: is_open, count });
+            rows.push(MarketRow::Group { id, name: group_title(id), depth, open: is_open, count });
             if is_open {
                 walk(id, depth + 1, open, kinds, rows);
                 rows.extend(market().items.get(&id).into_iter().flatten().filter(|&&id| kinds.is_empty() || kinds.contains(&kind(id)))

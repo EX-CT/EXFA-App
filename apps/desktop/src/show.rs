@@ -1,6 +1,6 @@
 //! Pages an agent shows to the user. The agent writes text and fits; every number comes from the engine in here, so a page
 //! cannot claim what a fit does not do. The document is described in docs/show.md.
-use crate::{catalog, compare::{self, Graph, Metric}, fleet::{self, FleetResult}, model, stats};
+use crate::{catalog, compare::{self, Graph, Metric}, fleet::{self, FleetResult}, lang::t, model, stats, tf};
 use exfa_format::{FitDocument, Group, GroupActor, GroupRelation, GroupRelationKind, GroupSide, Library, Presence};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -120,12 +120,12 @@ impl Reader {
         let named: Vec<_> = self.library.fits.values().filter(|fit| fit.name == reference).collect();
         match named.as_slice() {
             [fit] => Ok(fit.id.clone()),
-            [] => Err(format!("没有叫 {reference} 的配置")),
-            _ => Err(format!("有 {} 个配置都叫 {reference}，要用编号", named.len())),
+            [] => Err(tf!("there is no fit called {reference}", "没有叫 {reference} 的配置")),
+            _ => Err(tf!("{} fits are called {reference}, use an id", "有 {} 个配置都叫 {reference}，要用编号", named.len())),
         }
     }
     fn fits(&self, references: &[String]) -> Result<Vec<String>, String> {
-        if references.is_empty() { Err("没有写要用哪些配置".to_owned()) } else { references.iter().map(|reference| self.fit(reference)).collect() }
+        if references.is_empty() { Err(t("no fits are named", "没有写要用哪些配置").to_owned()) } else { references.iter().map(|reference| self.fit(reference)).collect() }
     }
 
     fn block(&self, raw: Value) -> Result<Block, String> {
@@ -135,17 +135,17 @@ impl Reader {
             RawBlock::Compare { fits, metrics, best, text } => {
                 let metrics = if metrics.is_empty() { DEFAULT_METRICS.to_vec() } else {
                     metrics.iter().map(|key| compare::metric(key).map(|metric| metric.key).ok_or_else(|| {
-                        format!("没有 {key} 这个指标，可以用：{}", compare::METRICS.iter().map(|metric| metric.key).collect::<Vec<_>>().join("、"))
+                        tf!("there is no metric {key}; use one of: {}", "没有 {key} 这个指标，可以用：{}", compare::METRICS.iter().map(|metric| metric.key).collect::<Vec<_>>().join(t(", ", "、")))
                     })).collect::<Result<_, _>>()?
                 };
                 Block::Compare { fits: self.fits(&fits)?, metrics, best: best.map(|best| self.fit(&best)).transpose()?, text }
             }
             RawBlock::Graph { graph, fits, text } => {
                 let graph = Graph::ALL.into_iter().find(|own| own.key() == graph)
-                    .ok_or_else(|| format!("没有 {graph} 这种图，可以用：{}", Graph::ALL.map(Graph::key).join("、")))?;
+                    .ok_or_else(|| tf!("there is no graph {graph}; use one of: {}", "没有 {graph} 这种图，可以用：{}", Graph::ALL.map(Graph::key).join(t(", ", "、"))))?;
                 Block::Graph { graph, fits: self.fits(&fits)?, text }
             }
-            RawBlock::Fleet { group: Some(group), text, .. } => Block::Fleet { group: Box::new(self.library.groups.get(&group).cloned().ok_or_else(|| format!("没有编号是 {group} 的舰队"))?), text },
+            RawBlock::Fleet { group: Some(group), text, .. } => Block::Fleet { group: Box::new(self.library.groups.get(&group).cloned().ok_or_else(|| tf!("there is no fleet with id {group}", "没有编号是 {group} 的舰队"))?), text },
             RawBlock::Fleet { ships, relations, text, .. } => Block::Fleet { group: Box::new(self.group(ships, relations)?), text },
         })
     }
@@ -160,7 +160,7 @@ impl Reader {
         for relation in relations {
             for ship in relation.targets.iter().chain([&relation.source]) {
                 if !group.actors.iter().any(|actor| actor.id == *ship) {
-                    return Err(format!("关系里的 {ship} 不在舰队里"));
+                    return Err(tf!("{ship} is not in the fleet", "关系里的 {ship} 不在舰队里"));
                 }
             }
             let source = group.actors.iter().find(|actor| actor.id == relation.source).map(|actor| &self.library.fits[&actor.fit_id]);
@@ -171,7 +171,7 @@ impl Reader {
                 let found: Vec<_> = own.iter().filter(|(_, kind)| item.as_u64() == Some(*kind)
                     || wanted.as_ref().is_some_and(|name| catalog::name(*kind).to_lowercase() == *name || catalog::english_name(*kind).to_lowercase() == *name)).collect();
                 if found.is_empty() {
-                    return Err(format!("{} 上没有 {item}", relation.source));
+                    return Err(tf!("{} has no {item}", "{} 上没有 {item}", relation.source));
                 }
                 source_item_ids.extend(found.into_iter().map(|(id, _)| id.clone()));
             }
@@ -186,7 +186,7 @@ impl Reader {
 
 fn fit(source: Source, key: &str, library: &Library) -> Result<FitDocument, String> {
     let mut fit = match (source.id, source.eft, source.document) {
-        (Some(id), None, None) => library.fits.get(&id).cloned().ok_or_else(|| format!("库里没有编号是 {id} 的配置"))?,
+        (Some(id), None, None) => library.fits.get(&id).cloned().ok_or_else(|| tf!("the library has no fit with id {id}", "库里没有编号是 {id} 的配置"))?,
         (None, Some(eft), None) => model::import_text(&eft)?.remove(0),
         (None, None, Some(document)) => {
             let mut fit = exfa_format::migrate_fit_document(document, &model::new_id()).map_err(|error| error.message)?;
@@ -196,7 +196,7 @@ fn fit(source: Source, key: &str, library: &Library) -> Result<FitDocument, Stri
             }
             fit
         }
-        _ => return Err(format!("{key}：要写 id、eft、document 里的一个")),
+        _ => return Err(tf!("{key}: give one of id, eft and document", "{key}：要写 id、eft、document 里的一个")),
     };
     if let Some(name) = source.name {
         fit.name = name;
@@ -205,9 +205,9 @@ fn fit(source: Source, key: &str, library: &Library) -> Result<FitDocument, Stri
 }
 
 pub fn read(text: &str, library: &Library) -> Result<Page, String> {
-    let document: Document = serde_json::from_str(text).map_err(|error| format!("内容读不了：{error}"))?;
+    let document: Document = serde_json::from_str(text).map_err(|error| tf!("The page cannot be read: {error}", "内容读不了：{error}"))?;
     if document.format != "exfa/show@1" {
-        return Err(format!("不认识这种内容：{}", document.format));
+        return Err(tf!("Unknown kind of page: {}", "不认识这种内容：{}", document.format));
     }
     let mut reader = Reader { library: library.clone(), ids: HashMap::new() };
     let mut blocks = Vec::new();
@@ -217,11 +217,11 @@ pub fn read(text: &str, library: &Library) -> Result<Page, String> {
                 reader.ids.insert(key, fit.id.clone());
                 reader.library.fits.insert(fit.id.clone(), fit);
             }
-            Err(problem) => blocks.push(Block::Problem(format!("配置 {key}：{problem}"))),
+            Err(problem) => blocks.push(Block::Problem(tf!("Fit {key}: {problem}", "配置 {key}：{problem}"))),
         }
     }
     for (index, raw) in document.blocks.into_iter().enumerate() {
-        blocks.push(reader.block(raw).unwrap_or_else(|problem| Block::Problem(format!("第 {} 块：{problem}", index + 1))));
+        blocks.push(reader.block(raw).unwrap_or_else(|problem| Block::Problem(tf!("Block {}: {problem}", "第 {} 块：{problem}", index + 1))));
     }
     Ok(Page { id: document.id, title: document.title, text: document.text, library: reader.library, blocks })
 }
@@ -262,8 +262,8 @@ impl Page {
         let name = |id: &String| self.library.fits.get(id).map_or(id.clone(), |fit| fit.name.clone());
         let blocks = self.blocks.iter().filter_map(|block| if let Block::Problem(problem) = block { Some(problem.clone()) } else { None });
         let fits = results.fits.iter().flat_map(|(id, result)| match result {
-            Ok(stats) => stats::problems(stats).into_iter().map(|problem| format!("{}：{problem}", name(id))).collect(),
-            Err(problem) => vec![format!("{} 算不了：{problem}", name(id))],
+            Ok(stats) => stats::problems(stats).into_iter().map(|problem| tf!("{}: {problem}", "{}：{problem}", name(id))).collect(),
+            Err(problem) => vec![tf!("{} cannot be calculated: {problem}", "{} 算不了：{problem}", name(id))],
         });
         let fleets = results.fleets.values().flat_map(|result| match result {
             Ok(result) => result.notes.clone(),

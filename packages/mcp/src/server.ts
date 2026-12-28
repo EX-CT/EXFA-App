@@ -22,6 +22,7 @@ import { Change, Constraints, fitInputShape, FitInputObject, FitRequestLenient, 
 import { applyPriceInputs } from "./pricing-input.js";
 import { batchTable, prepareBatch } from "./batch.js";
 import { GROUP_METRICS, groupResult, groupText, prepareGroup } from "./group.js";
+import { askInputShape, Copilot, describe, stepInputShape } from "./copilot.js";
 import { show, showInputShape } from "./show.js";
 import { markdownTable, pickSections, SECTIONS, summarize } from "./summary.js";
 
@@ -88,7 +89,7 @@ export interface ServerDeps extends Ctx {
   prices?: PriceService;
   /** injected price file currently loaded into the engine (load_prices / EXFA_PRICES); shared by all sessions */
   priceFile?: LoadedPriceFile | null;
-  /** library folder of EXFA Desktop (EXFA_LIBRARY); without one there is no `show` tool */
+  /** library folder of EXFA Desktop (EXFA_LIBRARY); without one there are no tools for the app */
   library?: string;
 }
 
@@ -1006,6 +1007,52 @@ export function createServer(ctx: ServerDeps): McpServer {
       wrap(async (a) => {
         const r = await show(ctx, library, a);
         return ok(r, [r.shown ? "Shown in EXFA Desktop." : r.notes.at(-1), ...r.problems.map((p) => `could not show: ${p}`)].join("\n"));
+      }),
+    );
+
+    const copilot = new Copilot(ctx, library);
+    server.registerTool(
+      "desktop_state",
+      {
+        title: "What the user has open",
+        description:
+          "What the user is looking at in the EXFA Desktop app: the open fit (id, name, EFT text, the selected module), the fits and series of the library, and how your co-pilot session stands (what the user chose or wrote). Look here first when the user says \"this fit\" or \"my fit\".",
+        inputSchema: {},
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      wrap(async () => {
+        const r = copilot.state();
+        const lines = [r.fit ? `open: ${r.fit.name} (${r.fit.ship}, id ${r.fit.id})${r.fit.selected ? `, selected: ${r.fit.selected.name}` : ""}\n${r.fit.eft ?? ""}` : "no fit is open", `${r.fits.length} fits, ${r.series.length} series in the library`];
+        if (r.copilot) lines.push(describe(r.copilot));
+        return ok(r, lines.join("\n"));
+      }),
+    );
+    server.registerTool(
+      "copilot_step",
+      {
+        title: "Work on a fit with the user",
+        description:
+          "Change a fit in the EXFA Desktop app while the user watches. The app plays every step on a draft: a cursor goes to the module, the change and its effect on the numbers appear. The user's fit is not touched until they choose a version. Use it when the user wants a fit changed or improved; begin with `goal`, `options` and `steps`, look at the numbers and problems that come back, correct what is wrong with more steps, then call copilot_ask. The user may write to you or decide at any time: that is in the answer. Numbers are calculated by the app with the skills the user chose for the fit.",
+        inputSchema: stepInputShape,
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      },
+      wrap(async (a) => {
+        const r = await copilot.step(a);
+        return ok(r, describe(r));
+      }),
+    );
+    server.registerTool(
+      "copilot_ask",
+      {
+        title: "Let the user choose",
+        description:
+          "Ask the user which version of the co-pilot session to keep, and wait for it. They see all options with their numbers and can keep one, keep the original, save all to the series, take over, or write back. A message means they want something else: answer it with copilot_step and ask again.",
+        inputSchema: askInputShape,
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      wrap(async (a) => {
+        const r = await copilot.ask(a);
+        return ok(r, describe(r));
       }),
     );
   }

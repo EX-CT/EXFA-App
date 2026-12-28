@@ -1,5 +1,5 @@
 //! Drives the real window without a screen.
-use exfa_desktop::{model, show, ui::{Main, Mode, Shell}};
+use exfa_desktop::{copilot, model, show, ui::{copilot::Done, Main, Mode, Shell}};
 use exfa_format::GroupSide;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{base::Root, point, px, size, ScrollDelta, AppContext, Context, Entity, TestAppContext, Window, WindowHandle};
@@ -98,7 +98,7 @@ fn import_rename_delete_and_undo(cx: &mut TestAppContext) {
     app.act(|window, cx| window.click("undo", cx));
     app.main.read_with(app.cx, |main, _| assert_eq!(main.store.library.fits.len(), 1));
     app.with(|main, window, cx| main.import(vec!["不是配置".to_owned()], window, cx));
-    app.main.read_with(app.cx, |main, _| assert!(main.notice().unwrap().starts_with("没有导入")));
+    app.main.read_with(app.cx, |main, _| assert!(main.notice().unwrap().starts_with("Not imported")));
 }
 
 #[gpui_kit::test]
@@ -106,14 +106,15 @@ fn a_fleet_against_an_opponent(cx: &mut TestAppContext) {
     let mut app = App::start("fleet", cx);
     app.with(|main, window, cx| main.import(vec![RIFTER_TEXT.to_owned(), VEXOR_TEXT.to_owned()], window, cx));
     app.act(|window, cx| window.click("new-fleet", cx));
+    // the list begins with two titles
     let order: Vec<u64> = app.main.read_with(app.cx, |main, _| {
         let mut fits: Vec<_> = main.store.library.fits.values().map(|fit| (fit.name.clone(), fit.fit.ship.type_id)).collect();
         fits.sort();
-        fits.into_iter().map(|(_, ship)| ship).collect()
+        [0, 0].into_iter().chain(fits.into_iter().map(|(_, ship)| ship)).collect()
     });
     let rifter = order.iter().position(|ship| *ship == 587).unwrap();
     app.act(|window, cx| window.click(("join-friendly", rifter), cx));
-    app.act(|window, cx| window.click(("join-hostile", 1 - rifter), cx));
+    app.act(|window, cx| window.click(("join-hostile", 5 - rifter), cx));
     app.act(|window, cx| window.within(("ship-count", 0usize)).click("more", cx));
     app.act(|window, cx| window.click("attack-each-other", cx));
     app.main.read_with(app.cx, |main, _| {
@@ -199,4 +200,99 @@ fn an_agent_puts_a_page_on_the_screen(cx: &mut TestAppContext) {
     app.act(|window, cx| window.click(("open-shown", 0usize), cx));
     app.main.read_with(app.cx, |main, _| assert_eq!((main.mode, main.store.library.fits.len()), (Mode::Workbench, 1)));
     assert!(app.dps() > 20.0);
+}
+
+#[gpui_kit::test]
+fn history_compares_and_goes_back(cx: &mut TestAppContext) {
+    let mut app = App::start("history", cx);
+    app.with(|main, window, cx| main.import(vec![RIFTER_TEXT.to_owned()], window, cx));
+    let before = app.dps();
+    app.act(|window, cx| window.click(("module-remove", 0usize), cx));
+    assert!(app.dps() < before);
+    app.act(|window, cx| window.click("dock-history", cx));
+    app.main.read_with(app.cx, |main, _| assert_eq!(main.versions.iter().filter(|version| version.stats.as_ref().unwrap().is_ok()).count(), 2));
+    app.act(|window, cx| window.click(("tick", 0usize), cx));
+    app.act(|window, cx| window.click(("tick", 1usize), cx));
+    app.act(|window, cx| window.click(("go-back", 0usize), cx));
+    assert!((app.dps() - before).abs() < 0.1);
+    app.main.read_with(app.cx, |main, _| assert_eq!(main.versions.len(), 3));
+}
+
+#[gpui_kit::test]
+fn a_series_has_a_page(cx: &mut TestAppContext) {
+    let mut app = App::start("series", cx);
+    app.with(|main, window, cx| main.import(vec![RIFTER_TEXT.to_owned()], window, cx));
+    let id = app.main.read_with(app.cx, |main, _| main.fit.clone().unwrap());
+    app.with(|main, _, cx| { main.store.new_version(&id).unwrap(); main.switch(Mode::Workbench, cx); main.save(cx); });
+    app.act(|window, cx| window.click("new-series", cx));
+    app.act(|window, cx| window.input("Bait", cx));
+    app.act(|window, cx| window.press("enter", cx));
+    let named = |app: &mut App, name: &str| app.main.read_with(app.cx, |main, _| main.store.library.series.values().find(|own| own.name == name).map(|own| own.id.clone()));
+    assert!(named(&mut app, "New seriesBait").or(named(&mut app, "Bait")).is_some());
+    let (own, second) = app.main.read_with(app.cx, |main, _| {
+        let own = main.store.library.series.values().find(|own| own.members.len() == 2).unwrap();
+        (own.id.clone(), own.members[1].fit_id.clone())
+    });
+    app.with(|main, window, cx| main.open_series(own.clone(), window, cx));
+    // a note is written in its place
+    app.act(|window, cx| window.click(("member-note", 1usize), cx));
+    app.act(|window, cx| window.input("more tank", cx));
+    app.act(|window, cx| window.press("enter", cx));
+    app.main.read_with(app.cx, |main, _| assert_eq!(main.store.library.series[&own].members[1].note.as_deref(), Some("more tank")));
+    // a member opens in the workbench
+    app.act(|window, cx| window.click(("member", 1usize), cx));
+    app.main.read_with(app.cx, |main, _| assert_eq!((&main.fit, &main.series), (&Some(second.clone()), &None)));
+    app.with(|main, window, cx| main.open_series(own.clone(), window, cx));
+    app.act(|window, cx| window.click("series-delete", cx));
+    app.main.read_with(app.cx, |main, _| assert_eq!((main.store.library.series.len(), main.store.library.fits.len()), (1, 2)));
+}
+
+#[gpui_kit::test]
+fn an_agent_changes_a_fit_and_the_user_decides(cx: &mut TestAppContext) {
+    let mut app = App::start("copilot", cx);
+    app.with(|main, window, cx| main.import(vec![RIFTER_TEXT.to_owned()], window, cx));
+    let id = app.main.read_with(app.cx, |main, _| main.fit.clone().unwrap());
+    let before = app.dps();
+    let folder = app.folder.clone();
+    let write = |call: &str, session: &str, ask: bool| {
+        let text = serde_json::json!({ "format": "exfa/copilot@1", "id": call, "session": session, "fit": id, "goal": "More damage",
+            "options": [{ "key": "A", "name": "One more gun" }, { "key": "B", "name": "No tank" }],
+            "steps": [{ "option": "A", "text": "A third gun", "changes": [{ "op": "add", "item": 2889, "charge": 21898 }] },
+                { "option": "B", "text": "Without the damage control", "changes": [{ "op": "remove", "item": 2048 }] }],
+            "ask": if ask { serde_json::json!({ "text": "Which one?", "best": "A" }) } else { serde_json::Value::Null } });
+        copilot::write(&copilot::file(&folder), &text.to_string()).unwrap();
+    };
+    write("1", "s", true);
+    app.with(|main, _, cx| main.switch(Mode::Copilot, cx));
+    app.act(|_, _| {}); // the first step is drawn while it is played
+    for _ in 0..5 { app.settle(); }
+    app.act(|_, _| {});
+    let state = |app: &App| serde_json::from_str::<serde_json::Value>(&fs::read_to_string(copilot::state_file(&app.folder)).unwrap()).unwrap();
+    app.settle();
+    let now = state(&app);
+    assert_eq!((now["copilot"]["call"].as_str(), now["copilot"]["playing"].as_bool(), now["copilot"]["showing"].as_str(), now["mode"].as_str()), (Some("1"), Some(false), Some("A"), Some("copilot")), "{now}");
+    assert!(now["copilot"]["options"][0]["numbers"]["dps"].as_f64().unwrap() > before && now["fit"]["eft"].as_str().unwrap().contains("[Rifter"), "{now}");
+    // nothing is changed until the user says so
+    assert!((app.dps() - before).abs() < 0.1);
+    app.act(|window, cx| window.click(("version-tab", 2usize), cx));
+    app.main.read_with(app.cx, |main, _| assert_eq!(main.pilot.showing, "B"));
+    app.act(|window, cx| window.click(("version-card", 1usize), cx));
+    app.act(|window, cx| window.click("keep", cx));
+    assert!(app.dps() > before + 1.0);
+    app.main.read_with(app.cx, |main, _| {
+        assert_eq!(main.pilot.done, Some(Done::Kept("A".to_owned())));
+        assert_eq!(main.store.library.fits[&id].history.last().unwrap().by.as_deref(), Some("Claude"));
+    });
+    assert_eq!(state(&app)["copilot"]["done"]["option"], "A");
+    assert!(!copilot::file(&app.folder).exists());
+    // the next time everything goes into the series
+    write("2", "t", false);
+    for _ in 0..6 { app.settle(); }
+    app.act(|window, cx| window.click("save-versions", cx));
+    app.main.read_with(app.cx, |main, _| {
+        let own = main.store.library.series.values().next().unwrap();
+        assert_eq!((own.members.len(), main.store.library.fits.len(), own.members[2].from.as_deref()), (3, 3, Some(id.as_str())));
+    });
+    app.act(|window, cx| window.click("undo", cx));
+    app.main.read_with(app.cx, |main, _| assert_eq!((main.store.library.series.len(), main.store.library.fits.len()), (0, 1)));
 }

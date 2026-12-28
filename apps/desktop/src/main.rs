@@ -1,11 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use exfa_desktop::{pictures, settings, ui::{colors, Shell}};
+use exfa_desktop::{lang, pictures, settings, ui::{colors, Shell}};
 use gpui_kit::*;
 use std::path::PathBuf;
 
 fn main() {
     // A folder on the command line is used once and not remembered.
     let given = std::env::args_os().nth(1).map(PathBuf::from);
+    lang::set(settings::lang());
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         colors::apply(cx);

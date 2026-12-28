@@ -1,4 +1,4 @@
-use exfa_desktop::{catalog::{self, Kind, MarketRow}, compare::{self, Graph, Question}, fleet, model::{self, How, List, Picked}, show::{self, Block}, stats, store::Store};
+use exfa_desktop::{catalog::{self, Kind, MarketRow}, compare::{self, Graph, Question}, copilot, diff::{self, Change}, fleet, model::{self, How, List, Picked}, series, show::{self, Block}, stats, store::Store, versions};
 use exfa_format::{Characters, GroupRelationKind, GroupSide, ModState, PackageRootKind, Presence, Slot};
 use std::{fs, path::PathBuf};
 
@@ -59,7 +59,7 @@ fn items_know_their_place() {
     assert!(catalog::charges(DAMAGE_CONTROL).is_empty());
     assert_eq!(catalog::search("Rifter", &[Kind::Ship], 5)[0], RIFTER);
     assert_eq!(catalog::search(&catalog::name(RIFTER), &[Kind::Ship], 5)[0], RIFTER);
-    assert_eq!(catalog::name(1 << 40), format!("未知物品 {}", 1u64 << 40));
+    assert_eq!(catalog::name(1 << 40), format!("Unknown item {}", 1u64 << 40));
 }
 
 #[test]
@@ -76,16 +76,16 @@ fn a_fit_has_numbers() {
     // the fourth and fifth gun do not fit on a Rifter
     store.edit_fit(&id, |document| for _ in 0..2 { model::add_item(&mut document.fit, AUTOCANNON); });
     let result = stats::run(&stats::request(&store.library, &id).unwrap()).unwrap();
-    // in the user's words, without the engine's English
+    // in the user's words, without the engine's names for things
     let problems = stats::problems(&result);
-    assert!(problems.iter().any(|problem| problem.starts_with("槽位不够：高槽 用了 ")), "{problems:?}");
-    assert!(problems.iter().all(|problem| !problem.contains(" used ")), "{problems:?}");
+    assert!(problems.iter().any(|problem| problem == "Not enough slots: High 5 used, 3 available"), "{problems:?}");
+    assert!(problems.iter().all(|problem| !problem.contains(" > ")), "{problems:?}");
 }
 
 #[test]
 fn numbers_read_well() {
     assert_eq!(stats::text(1234567.8, 1), "1,234,568");
-    assert_eq!(stats::text(-12345.0, 0), "-12,345");
+    assert_eq!(stats::text(-12345.0, 0), "−12,345");
     assert_eq!(stats::text(999.96, 1), "1,000.0");
     assert_eq!((stats::text(12.34, 1), stats::text(-0.0, 1)), ("12.3".to_owned(), "0.0".to_owned()));
 }
@@ -161,7 +161,7 @@ fn two_programs_share_a_folder_and_nothing_is_lost() {
     assert_eq!(save(&mut mine), ["这里改的"]);
     let names: Vec<_> = mine.library.fits.values().map(|fit| fit.name.clone()).collect();
     assert_eq!(mine.library.fits.len(), 3);
-    for name in ["别处改的", "这里改的（我的改动）", "对手"] {
+    for name in ["别处改的", "这里改的 (my changes)", "对手"] {
         assert!(names.iter().any(|other| other == name), "{names:?}");
     }
     save(&mut mine);
@@ -292,4 +292,118 @@ fn a_page_says_what_it_cannot_show() {
     let problems = page.problems(&page.calculate());
     assert_eq!(problems.len(), 3, "{problems:?}");
     assert!(show::read("{}", &library).is_err() && show::read(r#"{"format":"exfa/show@9"}"#, &library).is_err());
+}
+
+#[test]
+fn differences_read_like_a_change_list() {
+    let before = rifter("x").fit;
+    let mut after = before.clone();
+    let other = catalog::variations(DAMAGE_CONTROL).into_iter().find(|id| *id != DAMAGE_CONTROL).unwrap();
+    model::place(&mut after, Some(Picked { list: List::Module, index: 3 }), other, How::Replace).unwrap();
+    model::remove_modules(&mut after, 0);
+    after.modules.last_mut().unwrap().state = Some(ModState::Overheated);
+    model::add_item(&mut after, HAMMERHEAD);
+    assert_eq!(diff::changes(&before, &after), [Change::Removed { item: AUTOCANNON, count: 1 }, Change::Swap { out: DAMAGE_CONTROL, into: other, count: 1 },
+        Change::State { item: WEB, state: ModState::Overheated, count: 1 }, Change::Added { item: HAMMERHEAD, count: 1 }]);
+    assert!(diff::changes(&before, &before).is_empty());
+    let mut unloaded = before.clone();
+    unloaded.modules[0].charge_type_id = Presence::Null;
+    assert_eq!(diff::changes(&before, &unloaded), [Change::Charge { out: Some(EMP_S), into: None, count: 1 }]);
+}
+
+#[test]
+fn a_fit_remembers_its_versions() {
+    let folder = Folder::new("history");
+    let mut store = folder.open();
+    let document = rifter("x");
+    let (id, first) = (document.id.clone(), document.fit.clone());
+    store.put_fit(document);
+    // the user's changes within ten minutes are one version, an agent's change is its own, a new name is none
+    store.edit_fit(&id, |document| model::remove_modules(&mut document.fit, 0));
+    store.edit_fit(&id, |document| model::remove_modules(&mut document.fit, 0));
+    store.edit_fit(&id, |document| document.name = "y".to_owned());
+    let mut better = store.library.fits[&id].fit.clone();
+    model::add_item(&mut better, HAMMERHEAD);
+    store.take_over(&id, better.clone(), Some("Claude"), "With a drone");
+    let list = versions::list(&store.library.fits[&id]);
+    assert_eq!(list.iter().map(|version| (version.by.as_deref(), version.note.as_deref())).collect::<Vec<_>>(), [(None, None), (None, None), (Some("Claude"), Some("With a drone"))]);
+    assert_eq!((&list[0].fit, &list[2].fit, &list[1].changes[..]), (&first, &better, &[Change::Removed { item: AUTOCANNON, count: 2 }][..]));
+    for request in versions::requests(&store.library, &store.library.fits[&id], &list) {
+        stats::run(&request.unwrap()).unwrap();
+    }
+    store.go_back(&id, 0);
+    assert_eq!((&store.library.fits[&id].fit, store.library.fits[&id].history.len()), (&first, 3));
+    save(&mut store);
+    assert_eq!(folder.open().library.fits[&id].history, store.library.fits[&id].history);
+    assert!(store.undo() && store.library.fits[&id].fit == better);
+}
+
+#[test]
+fn a_series_keeps_versions_together() {
+    let folder = Folder::new("series");
+    let mut store = folder.open();
+    let document = rifter("Kite");
+    let id = document.id.clone();
+    store.put_fit(document);
+    let second = store.new_version(&id).unwrap();
+    let third = store.new_version(&second).unwrap();
+    assert_eq!((store.library.series.len(), store.library.fits.len()), (1, 3));
+    assert_eq!((store.library.fits[&second].name.as_str(), store.library.fits[&third].name.as_str()), ("Kite 2", "Kite 2 2"));
+    let own = store.library.series.keys().next().unwrap().clone();
+    let shape = |store: &Store| series::tree(&store.library, &store.library.series[&own]).into_iter().map(|node| (node.fit, node.depth)).collect::<Vec<_>>();
+    assert_eq!(shape(&store), [(id.clone(), 0), (second.clone(), 1), (third.clone(), 2)]);
+    // deleting the middle one leaves the rest connected, and one undo brings it back into its place
+    store.remove_fit(&second);
+    assert_eq!(shape(&store), [(id.clone(), 0), (third.clone(), 1)]);
+    assert!(store.undo());
+    assert_eq!(shape(&store).len(), 3);
+    // a circle and a missing fit do not break it
+    store.edit_series(&own, |series| { series.members[0].from = Some(third.clone()); series::add(series, "gone", None); });
+    assert_eq!(shape(&store).len(), 3);
+    // both sides know of a relation
+    let mut other = exfa_format::new_series(Some("Brawl"), None);
+    series::relate(&mut other, "counters", "series", &own);
+    series::relate(&mut other, "counters", "series", &own);
+    let other_id = other.id.clone();
+    store.put_series(other);
+    let seen = |id: &str| series::relatives(&store.library, id).into_iter().map(|relative| (relative.kind, relative.name, relative.own.is_some())).collect::<Vec<_>>();
+    assert_eq!(seen(&other_id), [("Beats".to_owned(), "Kite".to_owned(), true)]);
+    assert_eq!(seen(&own), [("Loses to".to_owned(), "Brawl".to_owned(), false)]);
+    save(&mut store);
+    assert_eq!(folder.open().library.series, store.library.series);
+}
+
+#[test]
+fn an_agent_works_on_drafts() {
+    let folder = Folder::new("copilot");
+    let mut store = folder.open();
+    let document = rifter("x");
+    let id = document.id.clone();
+    store.put_fit(document);
+    let other = catalog::variations(AUTOCANNON).into_iter().find(|id| *id != AUTOCANNON).unwrap();
+    let text = serde_json::json!({ "format": "exfa/copilot@1", "id": "1", "session": "s", "fit": id, "goal": "g",
+        "options": [{ "key": "A", "name": "Guns" }, { "key": "B", "name": "Both", "from": "A" }],
+        "steps": [
+            { "option": "A", "text": "guns", "changes": [{ "op": "swap", "out": AUTOCANNON, "into": other }, { "op": "load", "item": other, "charge": EMP_S }] },
+            { "option": "B", "text": "web away", "changes": [{ "op": "remove", "item": WEB }, { "op": "remove", "item": HAMMERHEAD }, { "op": "dance" }] },
+            { "option": "B", "text": "drone", "changes": [{ "op": "add", "item": HAMMERHEAD, "count": 2 }, { "op": "quantity", "item": HAMMERHEAD, "count": 3, "active": 1 }, { "op": "state", "item": DAMAGE_CONTROL, "state": "offline" }] },
+        ] }).to_string();
+    let session = copilot::read(&text, &store.library, None).unwrap();
+    assert_eq!(session.fit("A", 0).modules[0].type_id, AUTOCANNON);
+    assert!(session.fit("A", 1).modules[..3].iter().all(|module| module.type_id == other && module.charge_type_id == Presence::Value(EMP_S)));
+    assert_eq!((session.steps[0].touched.len(), session.steps[1].problems.len(), session.steps[1].touched.len()), (3, 2, 1));
+    let last = session.fit("B", 3);
+    assert_eq!((last.modules.len(), last.modules[0].type_id, last.drones[0].quantity, last.drones[0].active), (4, other, 3, 1));
+    assert_eq!(last.modules[3].state, Some(ModState::Offline));
+    let results: copilot::Results = session.requests(&store.library).into_iter().map(|request| request.and_then(|request| stats::run(&request))).collect();
+    assert!(std::ptr::eq(session.result(&results, "B", 1).unwrap(), &results[1]), "B starts where A ends");
+    let answer = session.answer(&results);
+    assert!(answer["original"]["numbers"]["dps"].as_f64().unwrap() > 50.0 && answer["options"][1]["numbers"]["ehp"].as_f64() < answer["original"]["numbers"]["ehp"].as_f64(), "{answer}");
+    assert_eq!((answer["options"][0]["name"].as_str(), answer["failed"][0]["step"].as_u64(), answer["options"][1]["changes"].as_array().unwrap().len()), (Some("Guns"), Some(2), 4), "{answer}");
+    // the library is as it was, and the session stays with the fit it began with
+    store.edit_fit(&id, |document| model::remove_modules(&mut document.fit, 0));
+    assert_eq!(copilot::read(&text, &store.library, Some(&session)).unwrap().base, session.base);
+    assert!(copilot::read(r#"{"format":"exfa/copilot@1","session":"t","fit":"nobody"}"#, &store.library, None).is_err());
+    let bare = copilot::read(r#"{"format":"exfa/copilot@1","session":"t","ship":587,"steps":[{"changes":[{"op":"fit","eft":"[Rifter, x]\nDamage Control II"}]}]}"#, &store.library, None).unwrap();
+    assert_eq!(bare.fit("", 1).modules.len(), 1);
 }

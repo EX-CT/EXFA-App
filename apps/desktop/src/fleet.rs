@@ -1,4 +1,5 @@
 //! Fleets and opponents: a group document, calculated in one batch.
+use crate::{lang::t, tf};
 use exfa_format::{
     compile_group, summarize_group, CompiledGroup, Group, GroupActor, GroupDiagnostic, GroupDiagnosticSeverity, GroupRelation, GroupRelationKind, GroupSide, GroupSummary,
     Library, Presence, ResolveOptions,
@@ -35,8 +36,8 @@ impl Prepared {
         }
         for row in response["results"].as_array().into_iter().flatten() {
             if let Some(problem) = row.pointer("/error/message").and_then(Value::as_str) {
-                let name = self.compiled.actors.iter().find(|actor| row["id"] == actor.id.as_str()).map_or("？", |actor| actor.label.as_str());
-                notes.push(format!("{name} 算不了：{problem}"));
+                let name = self.compiled.actors.iter().find(|actor| row["id"] == actor.id.as_str()).map_or(t("?", "？"), |actor| actor.label.as_str());
+                notes.push(tf!("{name} cannot be calculated: {problem}", "{name} 算不了：{problem}"));
             }
         }
         Ok(FleetResult { summary: summarize_group(&self.compiled.actors, &self.compiled.attacks, &response), ships, notes })
@@ -46,18 +47,18 @@ impl Prepared {
 fn describe(group: &Group, note: &GroupDiagnostic) -> String {
     let actor = note.actor_id.as_ref().and_then(|id| group.actors.iter().find(|actor| &actor.id == id)).and_then(|actor| actor.label.clone());
     let text = match note.code.as_str() {
-        "FIT_MISSING" => "用到的配置已经不在库里",
-        "ATTACK_OVER_ASSIGNED" => "分配出去的攻击舰数比实际多",
-        "ITEM_OVER_ASSIGNED" => "同一件装备分配给了太多目标",
-        "ITEM_MISSING" => "关系里用到的装备已经不在船上",
-        "SOURCE_MISSING" | "TARGET_MISSING" => "有一条关系里的船已经不在舰队里",
-        "ATTACK_SAME_SIDE" => "在攻击自己人",
-        "COMMAND_ACROSS_SIDES" => "指挥加成给了对面",
-        "SELF_TARGET" => "有一条关系的目标是自己",
-        "BAD_COUNT" | "BAD_AMOUNT" => "数量不对",
+        "FIT_MISSING" => t("its fit is no longer in the library", "用到的配置已经不在库里"),
+        "ATTACK_OVER_ASSIGNED" => t("more ships attack than there are", "分配出去的攻击舰数比实际多"),
+        "ITEM_OVER_ASSIGNED" => t("one module is used on too many targets", "同一件装备分配给了太多目标"),
+        "ITEM_MISSING" => t("a module used here is no longer fitted", "关系里用到的装备已经不在船上"),
+        "SOURCE_MISSING" | "TARGET_MISSING" => t("a ship named here is no longer in the fleet", "有一条关系里的船已经不在舰队里"),
+        "ATTACK_SAME_SIDE" => t("attacks its own side", "在攻击自己人"),
+        "COMMAND_ACROSS_SIDES" => t("command bursts go to the other side", "指挥加成给了对面"),
+        "SELF_TARGET" => t("targets itself", "有一条关系的目标是自己"),
+        "BAD_COUNT" | "BAD_AMOUNT" => t("the number is not valid", "数量不对"),
         _ => return note.message.clone(),
     };
-    actor.map_or_else(|| text.to_owned(), |actor| format!("{actor}：{text}"))
+    actor.map_or_else(|| text.to_owned(), |actor| tf!("{actor}: {text}", "{actor}：{text}"))
 }
 
 /// What a fit has that could act on other ships: item ids and types.

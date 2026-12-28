@@ -1,5 +1,5 @@
 //! "What if": the fit with one thing changed, and the numbers that tell the versions apart.
-use crate::{catalog::{self, Role}, model::{self, How, List, Picked}, stats};
+use crate::{catalog::{self, Role}, lang::t, model::{self, How, List, Picked}, stats, tf};
 use exfa_format::{FitDocument, Library, ModState, Presence};
 use serde_json::{json, Value};
 
@@ -12,14 +12,21 @@ pub enum Better {
 
 pub struct Metric {
     pub key: &'static str,
-    pub label: &'static str,
-    pub unit: &'static str,
+    /// English and Chinese, as is the unit.
+    label: (&'static str, &'static str),
+    unit: (&'static str, &'static str),
     pub digits: usize,
     pub better: Better,
     /// `module` limits weapon and module numbers to one row of the fit.
     get: fn(&Value, Option<usize>) -> Option<f64>,
 }
 impl Metric {
+    pub fn label(&self) -> &'static str {
+        t(self.label.0, self.label.1)
+    }
+    pub fn unit(&self) -> &'static str {
+        t(self.unit.0, self.unit.1)
+    }
     pub fn value(&self, stats: &Value, module: Option<usize>) -> Option<f64> {
         (self.get)(stats, module).filter(|value| value.is_finite())
     }
@@ -58,34 +65,34 @@ pub fn weapon_range(weapon: &Value) -> Option<f64> {
 }
 
 macro_rules! metric {
-    ($key:literal, $label:literal, $unit:literal, $digits:literal, $better:ident, $get:expr) => {
+    ($key:literal, $label:expr, $unit:expr, $digits:literal, $better:ident, $get:expr) => {
         Metric { key: $key, label: $label, unit: $unit, digits: $digits, better: Better::$better, get: $get }
     };
 }
 pub static METRICS: [Metric; 23] = [
-    metric!("dps", "每秒伤害", "", 1, High, |s, _| at(s, "/offense/total/dps/total")),
-    metric!("weapon_dps", "武器伤害", "", 1, High, |s, _| at(s, "/offense/total/weapon_dps")),
-    metric!("drone_dps", "无人机伤害", "", 1, High, |s, _| at(s, "/offense/total/drone_dps")),
-    metric!("volley", "一轮齐射", "", 0, High, |s, _| at(s, "/offense/total/volley/total")),
-    metric!("dps_vs_target", "对目标伤害", "", 1, High, |s, _| at(s, "/offense/vs_target_profile/dps")),
-    metric!("weapon_range", "射程", "km", 1, High, |s, module| most(s, "/offense/weapons", module, |row| Some(weapon_range(row)? / 1000.0))),
-    metric!("tracking", "跟踪", "", 1, High, |s, module| most(s, "/offense/weapons", module, |row| row["tracking"].as_f64())),
-    metric!("module_range", "作用距离", "km", 1, High, |s, module| most(s, "/modules", module, |row| Some(row["range_m"].as_f64().or(row["optimal_m"].as_f64())? / 1000.0))),
-    metric!("ehp", "有效血量", "", 0, High, |s, _| at(s, "/defense/ehp/total")),
-    metric!("tank", "回血（有效）", "/秒", 1, High, |s, _| sum(s, "/defense/tank/effective")),
-    metric!("tank_sustained", "持续回血", "/秒", 1, High, |s, _| sum(s, "/defense/tank/sustained_effective")),
-    metric!("cap_delta", "电容净变化", "GJ/s", 1, High, |s, _| at(s, "/capacitor/delta_gj_s")),
-    metric!("cap_stable", "电容稳定在", "%", 1, High, |s, _| Some(if s.pointer("/capacitor/stable")?.as_bool()? { at(s, "/capacitor/stable_percent")? } else { 0.0 })),
-    metric!("cap_time", "电容撑", "秒", 0, High, |s, _| at(s, "/capacitor/depletes_in_s")),
-    metric!("speed", "速度", "m/s", 0, High, |s, _| at(s, "/navigation/max_velocity")),
-    metric!("align", "起跳", "秒", 2, Low, |s, _| at(s, "/navigation/align_time_s")),
-    metric!("sig", "信号半径", "m", 0, Low, |s, _| at(s, "/navigation/signature_radius")),
-    metric!("lock_range", "锁定距离", "km", 1, High, |s, _| Some(at(s, "/targeting/max_range_m")? / 1000.0)),
-    metric!("scan_res", "扫描分辨率", "mm", 0, High, |s, _| at(s, "/targeting/scan_resolution")),
-    metric!("cpu_left", "剩余 CPU", "tf", 1, High, |s, _| left(s, "cpu")),
-    metric!("pg_left", "剩余栅格", "MW", 1, High, |s, _| left(s, "power")),
-    metric!("price", "价格", "ISK", 0, Low, |s, _| at(s, "/price/total_isk")),
-    metric!("problems", "问题", "", 0, Low, |s, _| Some(s["violations"].as_array()?.len() as f64)),
+    metric!("dps", ("DPS", "每秒伤害"), ("", ""), 1, High, |s, _| at(s, "/offense/total/dps/total")),
+    metric!("weapon_dps", ("Weapon DPS", "武器伤害"), ("", ""), 1, High, |s, _| at(s, "/offense/total/weapon_dps")),
+    metric!("drone_dps", ("Drone DPS", "无人机伤害"), ("", ""), 1, High, |s, _| at(s, "/offense/total/drone_dps")),
+    metric!("volley", ("Volley", "一轮齐射"), ("", ""), 0, High, |s, _| at(s, "/offense/total/volley/total")),
+    metric!("dps_vs_target", ("DPS on target", "对目标伤害"), ("", ""), 1, High, |s, _| at(s, "/offense/vs_target_profile/dps")),
+    metric!("weapon_range", ("Range", "射程"), ("km", "km"), 1, High, |s, module| most(s, "/offense/weapons", module, |row| Some(weapon_range(row)? / 1000.0))),
+    metric!("tracking", ("Tracking", "跟踪"), ("", ""), 1, High, |s, module| most(s, "/offense/weapons", module, |row| row["tracking"].as_f64())),
+    metric!("module_range", ("Module range", "作用距离"), ("km", "km"), 1, High, |s, module| most(s, "/modules", module, |row| Some(row["range_m"].as_f64().or(row["optimal_m"].as_f64())? / 1000.0))),
+    metric!("ehp", ("EHP", "有效血量"), ("", ""), 0, High, |s, _| at(s, "/defense/ehp/total")),
+    metric!("tank", ("Tank", "回血（有效）"), ("/s", "/秒"), 1, High, |s, _| sum(s, "/defense/tank/effective")),
+    metric!("tank_sustained", ("Sustained tank", "持续回血"), ("/s", "/秒"), 1, High, |s, _| sum(s, "/defense/tank/sustained_effective")),
+    metric!("cap_delta", ("Cap change", "电容净变化"), ("GJ/s", "GJ/s"), 1, High, |s, _| at(s, "/capacitor/delta_gj_s")),
+    metric!("cap_stable", ("Cap stable at", "电容稳定在"), ("%", "%"), 1, High, |s, _| Some(if s.pointer("/capacitor/stable")?.as_bool()? { at(s, "/capacitor/stable_percent")? } else { 0.0 })),
+    metric!("cap_time", ("Cap lasts", "电容撑"), ("s", "秒"), 0, High, |s, _| at(s, "/capacitor/depletes_in_s")),
+    metric!("speed", ("Speed", "速度"), ("m/s", "m/s"), 0, High, |s, _| at(s, "/navigation/max_velocity")),
+    metric!("align", ("Align time", "起跳"), ("s", "秒"), 2, Low, |s, _| at(s, "/navigation/align_time_s")),
+    metric!("sig", ("Signature", "信号半径"), ("m", "m"), 0, Low, |s, _| at(s, "/navigation/signature_radius")),
+    metric!("lock_range", ("Lock range", "锁定距离"), ("km", "km"), 1, High, |s, _| Some(at(s, "/targeting/max_range_m")? / 1000.0)),
+    metric!("scan_res", ("Scan resolution", "扫描分辨率"), ("mm", "mm"), 0, High, |s, _| at(s, "/targeting/scan_resolution")),
+    metric!("cpu_left", ("CPU left", "剩余 CPU"), ("tf", "tf"), 1, High, |s, _| left(s, "cpu")),
+    metric!("pg_left", ("Powergrid left", "剩余栅格"), ("MW", "MW"), 1, High, |s, _| left(s, "power")),
+    metric!("price", ("Price", "价格"), ("ISK", "ISK"), 0, Low, |s, _| at(s, "/price/total_isk")),
+    metric!("problems", ("Problems", "问题"), ("", ""), 0, Low, |s, _| Some(s["violations"].as_array()?.len() as f64)),
 ];
 
 pub fn metric(key: &str) -> Option<&'static Metric> {
@@ -134,7 +141,7 @@ pub fn scenarios(library: &Library, fit: &FitDocument, picked: Option<Picked>, p
         let mut changed = fit.clone();
         if let Ok(what) = model::place(&mut changed.fit, picked, item, how) {
             let module = row.or_else(|| changed.fit.modules.iter().rposition(|module| module.type_id == item));
-            out.push(Scenario { name: format!("预览：{what}"), item, fit: changed, module, stats: None });
+            out.push(Scenario { name: tf!("Preview: {what}", "预览：{what}"), item, fit: changed, module, stats: None });
         }
     }
     let mut add = |name: String, item: u64, change: &dyn Fn(&mut FitDocument)| {
@@ -147,7 +154,7 @@ pub fn scenarios(library: &Library, fit: &FitDocument, picked: Option<Picked>, p
             let Some(own) = model::item_at(&fit.fit, picked) else { return out };
             for item in catalog::variations(own).into_iter().filter(|item| *item != own) {
                 let unloads = row.and_then(|index| fit.fit.modules[index].charge_type_id.as_ref()).is_some_and(|charge| !catalog::charges(item).contains(charge));
-                add(format!("{}{}", catalog::name(item), if unloads { "（要换弹药）" } else { "" }), item, &|fit| { let _ = model::place(&mut fit.fit, Some(picked), item, How::Replace); });
+                add(format!("{}{}", catalog::name(item), if unloads { t(" (needs other ammo)", "（要换弹药）") } else { "" }), item, &|fit| { let _ = model::place(&mut fit.fit, Some(picked), item, How::Replace); });
             }
         }
         (Question::Charges, _) => {
@@ -158,7 +165,7 @@ pub fn scenarios(library: &Library, fit: &FitDocument, picked: Option<Picked>, p
             }
         }
         (Question::Offline, _) => for (index, module) in fit.fit.modules.iter().enumerate().filter(|(_, module)| module.state != Some(ModState::Offline)) {
-            add(format!("关掉 {}", catalog::name(module.type_id)), module.type_id, &|fit| fit.fit.modules[index].state = Some(ModState::Offline));
+            add(tf!("Without {}", "关掉 {}", catalog::name(module.type_id)), module.type_id, &|fit| fit.fit.modules[index].state = Some(ModState::Offline));
         },
         (Question::Characters, _) => for character in library.characters.values().filter(|character| character.id != fit.refs.character_id) {
             add(character.name.clone(), fit.fit.ship.type_id, &|fit| fit.refs.character_id = character.id.clone());
@@ -192,10 +199,10 @@ impl Graph {
 
     pub fn title(self) -> &'static str {
         match self {
-            Graph::Damage => "伤害与距离",
-            Graph::Capacitor => "电容与时间",
-            Graph::Speed => "速度与时间",
-            Graph::Lock => "锁定时间与目标大小",
+            Graph::Damage => t("Damage over range", "伤害与距离"),
+            Graph::Capacitor => t("Capacitor over time", "电容与时间"),
+            Graph::Speed => t("Speed over time", "速度与时间"),
+            Graph::Lock => t("Lock time by target size", "锁定时间与目标大小"),
         }
     }
     /// The word used in documents of an agent.
@@ -209,10 +216,10 @@ impl Graph {
     }
     pub fn units(self) -> (&'static str, &'static str) {
         match self {
-            Graph::Damage => ("km", "每秒伤害"),
-            Graph::Capacitor => ("秒", "GJ"),
-            Graph::Speed => ("秒", "m/s"),
-            Graph::Lock => ("m", "秒"),
+            Graph::Damage => ("km", t("DPS", "每秒伤害")),
+            Graph::Capacitor => (t("s", "秒"), "GJ"),
+            Graph::Speed => (t("s", "秒"), "m/s"),
+            Graph::Lock => ("m", t("s", "秒")),
         }
     }
     /// Engine graph, axis, series, start, end and what one step of the axis on screen is in the engine's unit.

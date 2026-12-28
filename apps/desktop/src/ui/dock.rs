@@ -44,6 +44,7 @@ impl Main {
                     let _ = this.update(cx, |this, cx| { this.lines = lines.into_iter().map(|line| line.map(Rc::from)).collect(); cx.notify(); });
                 });
             }
+            Dock::History => self.calculate_versions(cx),
             Dock::Fleet => {
                 let Some(group) = self.fleet.as_ref().and_then(|id| library.groups.get(id)) else { return };
                 let prepared = crate::fleet::prepare(library, group);
@@ -83,14 +84,14 @@ impl Main {
         self.show_dock(dock, cx);
     }
 
-    pub(super) fn dock_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn dock_view(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let head = |id: &'static str, label: &'static str, dock: Dock, cx: &mut Context<Self>| tab(id, label, self.dock_open && self.dock == dock)
             .on_click(cx.listener(move |this, _, _, cx| this.show_dock(dock, cx)));
         v_flex().w_full().when(self.dock_open, |view| view.size_full()).bg(colors::panel()).border_t_1().border_color(colors::line())
             .child(h_flex().w_full().flex_none().border_b_1().border_color(colors::line()).pr(px(5.))
-                .child(head("dock-compare", "对比栏", Dock::Compare, cx)).child(head("dock-fits", "配置对比", Dock::Fits, cx))
-                .child(head("dock-graph", "图表", Dock::Graph, cx)).child(head("dock-fleet", "舰队", Dock::Fleet, cx)).child(div().flex_1())
-                .child(mini("dock-toggle", if self.dock_open { "收起 ▾" } else { "展开 ▴" }).on_click(cx.listener(|this, _, _, cx| {
+                .child(head("dock-compare", t("What if", "对比栏"), Dock::Compare, cx)).child(head("dock-fits", t("Compare fits", "配置对比"), Dock::Fits, cx))
+                .child(head("dock-graph", t("Graphs", "图表"), Dock::Graph, cx)).child(head("dock-fleet", t("Fleet", "舰队"), Dock::Fleet, cx)).child(head("dock-history", t("History", "历史"), Dock::History, cx)).child(div().flex_1())
+                .child(mini("dock-toggle", if self.dock_open { t("Hide ▾", "收起 ▾") } else { t("Show ▴", "展开 ▴") }).on_click(cx.listener(|this, _, _, cx| {
                     this.dock_open = !this.dock_open;
                     this.calculate_dock(cx);
                     cx.notify();
@@ -100,6 +101,7 @@ impl Main {
                 Dock::Fits => self.fits_view(cx).into_any_element(),
                 Dock::Graph => self.graph_view(cx).into_any_element(),
                 Dock::Fleet => self.fleet_view(cx),
+                Dock::History => self.history_view(window, cx).into_any_element(),
             })))
     }
 
@@ -112,22 +114,22 @@ impl Main {
         let module = self.picked.filter(|picked| picked.list == model::List::Module).map(|picked| picked.index);
         let hint = match (self.question, self.picked, self.scenarios.is_empty()) {
             (_, _, false) => None,
-            (Question::Variations, None, _) => Some("点一件装备，这里列出它的其他版本换上去以后的数值。单击市场里的物品也会先在这里预览。"),
-            (Question::Charges, _, _) => Some("点一件用弹药的装备，这里列出每种弹药的数值。"),
-            _ => Some("没有别的可以比"),
+            (Question::Variations, None, _) => Some(t("Click a module to see the numbers with every other version of it. One click on a market item previews it here too.", "点一件装备，这里列出它的其他版本换上去以后的数值。单击市场里的物品也会先在这里预览。")),
+            (Question::Charges, _, _) => Some(t("Click a module that uses ammo to see the numbers with every charge.", "点一件用弹药的装备，这里列出每种弹药的数值。")),
+            _ => Some(t("Nothing else to compare", "没有别的可以比")),
         };
         const NAME: f32 = 280.;
         const NUMBER: f32 = 100.;
         v_flex().size_full()
             .child(h_flex().w_full().flex_none().gap(px(3.)).px(px(6.)).py(px(4.))
-                .child(question("ask-variations", "其他版本", Question::Variations, cx)).child(question("ask-charges", "弹药", Question::Charges, cx))
-                .child(question("ask-offline", "关掉一件", Question::Offline, cx)).child(question("ask-characters", "换技能", Question::Characters, cx))
+                .child(question("ask-variations", t("Variations", "其他版本"), Question::Variations, cx)).child(question("ask-charges", t("Ammo", "弹药"), Question::Charges, cx))
+                .child(question("ask-offline", t("Switch one off", "关掉一件"), Question::Offline, cx)).child(question("ask-characters", t("Other skills", "换技能"), Question::Characters, cx))
                 .children(item.map(|item| div().ml(px(8.)).text_color(colors::muted()).truncate().child(catalog::name(item)))))
             .children(hint.map(|hint| muted(hint).px(px(6.))))
             .child(div().id("scenarios").flex_1().min_h_0().w_full().overflow_scrollbar().child(v_flex().min_w_full()
                 .when(!self.scenarios.is_empty(), |view| view.child(h_flex().h(px(20.)).px(px(6.)).gap(px(4.)).text_color(colors::muted()).border_b_1().border_color(colors::line())
-                    .child(div().w(px(NAME)).flex_none().child("换成")).children(metrics.iter().map(|metric| number_cell(NUMBER, metric.label))))
-                    .children(base.map(|base| h_flex().h(px(21.)).px(px(6.)).gap(px(4.)).text_color(colors::accent2()).child(div().w(px(NAME)).flex_none().child("现在"))
+                    .child(div().w(px(NAME)).flex_none().child(t("With", "换成"))).children(metrics.iter().map(|metric| number_cell(NUMBER, metric.label()))))
+                    .children(base.map(|base| h_flex().h(px(21.)).px(px(6.)).gap(px(4.)).text_color(colors::accent2()).child(div().w(px(NAME)).flex_none().child(t("Now", "现在")))
                         .children(metrics.iter().map(|metric| number_cell(NUMBER, metric.value(base, module).map_or("—".to_owned(), |value| metric.text(value))))))))
                 .children(self.scenarios.iter().enumerate().map(|(index, scenario)| {
                     let stats = scenario.stats.as_ref().and_then(|stats| stats.as_ref().ok());
@@ -135,7 +137,7 @@ impl Main {
                     h_flex().id(("scenario", index)).h(px(21.)).px(px(6.)).gap(px(4.)).hover(|row| row.bg(colors::hover()))
                         .child(h_flex().w(px(NAME)).flex_none().gap(px(4.)).child(picture(scenario.item, 16., cx))
                             .child(line(("scenario-name", index), scenario.name.clone()).flex_1().when(broken, |name| name.text_color(colors::bad()))).children(meta_mark(scenario.item))
-                            .child(mini(("apply", index), "应用").on_click(cx.listener(move |this, _, _, cx| this.apply(index, cx)))))
+                            .child(mini(("apply", index), t("Apply", "应用")).on_click(cx.listener(move |this, _, _, cx| this.apply(index, cx)))))
                         .children(metrics.iter().map(|metric| div().flex_none().w(px(NUMBER)).overflow_hidden().child(changed(metric, stats.and_then(|stats| metric.value(stats, scenario.module)), base.and_then(|base| metric.value(base, module))))))
                 }))))
     }
@@ -146,7 +148,7 @@ impl Main {
         let (name, fit) = (scenario.name.clone(), scenario.fit.clone());
         self.store.edit_fit(&fit.id.clone(), |document| { document.fit = fit.fit; document.refs = fit.refs; });
         self.preview = None;
-        self.tell(format!("用上了：{name}"), false, cx);
+        self.tell(tf!("Applied: {name}", "用上了：{name}"), false, cx);
         self.changed(cx);
     }
 
@@ -161,7 +163,7 @@ impl Main {
                 let (own, name) = (id.clone(), library.fits.get(id).map(|fit| fit.name.clone()).unwrap_or_default());
                 mini(("compared", index), format!("{name} ✕")).on_click(cx.listener(move |this, _, _, cx| { this.compared.retain(|id| *id != own); this.show_dock(this.dock, cx); }))
             }))
-            .child(Button::new("compare-more").xsmall().outline().dropdown_caret(true).label("加一个配置").disabled(others.is_empty()).dropdown_menu(move |menu, _, _| {
+            .child(Button::new("compare-more").xsmall().outline().dropdown_caret(true).label(t("Add a fit", "加一个配置")).disabled(others.is_empty()).dropdown_menu(move |menu, _, _| {
                 others.iter().fold(menu.scrollable(true).max_h(px(420.)), |menu, (id, name)| {
                     let id = id.clone();
                     choice(menu, &main, name.clone(), false, move |this, _, cx| this.compare_with(id.clone(), cx))
@@ -185,13 +187,13 @@ impl Main {
         v_flex().size_full().px(px(6.)).py(px(4.)).gap(px(5.))
             .child(h_flex().w_full().flex_none().gap(px(4.)).children(Graph::ALL.into_iter().enumerate().map(|(index, graph)| choice_button(("graph", index), graph.title(), self.graph == graph)
                 .on_click(cx.listener(move |this, _, _, cx| { this.graph = graph; this.show_dock(Dock::Graph, cx); })))).child(div().w(px(10.))).child(self.compared_bar(cx)))
-            .when(empty, |view| view.child(muted("这个配置画不出这种图")))
+            .when(empty, |view| view.child(muted(t("There is no such graph for this fit", "这个配置画不出这种图"))))
             .when(!curves.is_empty(), |view| view.child(div().flex_1().min_h_0().w_full().child(chart(curves, self.graph.units(), cx))))
     }
 }
 
 /// A number with its distance from the present one, green when better.
-fn changed(metric: &Metric, value: Option<f64>, base: Option<f64>) -> Div {
+pub(super) fn changed(metric: &Metric, value: Option<f64>, base: Option<f64>) -> Div {
     let Some(value) = value else { return div().text_right().text_color(colors::dim()).child("—") };
     let better = base.and_then(|base| metric.beats(value, base));
     let delta = base.filter(|_| better.is_some()).map(|base| format!("{}{}", if value > base { "+" } else { "−" }, metric.text((value - base).abs())));
@@ -210,7 +212,7 @@ pub(super) fn comparison(library: &exfa_format::Library, ids: &[String], results
                 let ship = fit.map_or(0, |fit| fit.fit.ship.type_id);
                 cell().px(px(6.)).child(h_flex().gap(px(6.)).child(picture(ship, if large { 48. } else { 24. }, cx))
                     .child(v_flex().flex_1().min_w_0().child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(colors::series(index)).child(fit.map(|fit| fit.name.clone()).unwrap_or_default()))
-                        .child(div().truncate().text_color(colors::muted()).child(if chosen == Some(id) { "★ 推荐".to_owned() } else { catalog::name(ship) }))))
+                        .child(div().truncate().text_color(colors::muted()).child(if chosen == Some(id) { t("★ Recommended", "★ 推荐").to_owned() } else { catalog::name(ship) }))))
             })))
         .children(metrics.iter().enumerate().filter_map(|(row, metric)| {
             let values: Vec<_> = results.iter().map(|result| metric.value((*result)?, None)).collect();
@@ -220,11 +222,11 @@ pub(super) fn comparison(library: &exfa_format::Library, ids: &[String], results
             let best = crate::show::best(metric, &values);
             let top = values.iter().flatten().fold(0.0, |top: f64, value| top.max(value.abs()));
             Some(h_flex().px(px(6.)).h(px(height)).when(row % 2 == 1, |view| view.bg(colors::hover()))
-                .child(div().w(px(title)).flex_none().text_color(colors::muted()).child(metric.label))
+                .child(div().w(px(title)).flex_none().text_color(colors::muted()).child(metric.label()))
                 .children(values.into_iter().enumerate().map(|(index, value)| cell().relative().h_full().px(px(6.)).flex().items_center()
                     .when(large && top > 0.0, |view| view.child(div().absolute().left(px(6.)).right(px(18.)).bottom(px(3.)).h(px(3.))
                         .child(div().h_full().rounded(px(1.)).bg(colors::series(index).opacity(0.55)).w(relative((value.unwrap_or(0.0).abs() / top) as f32)))))
                     .child(div().when(best == Some(index), |view| view.text_color(colors::ok()).font_weight(FontWeight::BOLD))
-                        .child(value.map_or("—".to_owned(), |value| format!("{} {}", metric.text(value), metric.unit).trim().to_owned()))))))
+                        .child(value.map_or("—".to_owned(), |value| format!("{} {}", metric.text(value), metric.unit()).trim().to_owned()))))))
         }))
 }

@@ -1,10 +1,12 @@
-//! Left column, market: the tree of the game, search, and facts about one item. Also the records a fit refers to.
+//! Second column, market: the tree of the game, search, and facts about one item. Also the records a fit refers to.
 use super::*;
 use crate::catalog::Kind;
 use gpui_kit::component::{input::Input, menu::ContextMenuExt, scroll::ScrollableElement};
 
-const KINDS: [(&str, &[Kind]); 8] = [("全部", &[]), ("舰船", &[Kind::Ship]), ("模块", &[Kind::Module]), ("弹药", &[Kind::Charge]), ("无人机", &[Kind::Drone]),
-    ("舰载机", &[Kind::Fighter]), ("植入体", &[Kind::Implant]), ("增效剂", &[Kind::Booster])];
+fn kinds() -> [(&'static str, &'static [Kind]); 8] {
+    [(t("All", "全部"), &[]), (t("Ships", "舰船"), &[Kind::Ship]), (t("Modules", "模块"), &[Kind::Module]), (t("Ammo", "弹药"), &[Kind::Charge]), (t("Drones", "无人机"), &[Kind::Drone]),
+        (t("Fighters", "舰载机"), &[Kind::Fighter]), (t("Implants", "植入体"), &[Kind::Implant]), (t("Boosters", "增效剂"), &[Kind::Booster])]
+}
 
 #[derive(Default)]
 pub struct Market {
@@ -20,7 +22,7 @@ impl Main {
     }
 
     pub(super) fn list_market(&mut self, cx: &mut Context<Self>) {
-        let (text, kinds) = (self.market_text(cx), KINDS[self.market.kind].1);
+        let (text, kinds) = (self.market_text(cx), kinds()[self.market.kind].1);
         self.market.rows = if text.is_empty() { catalog::market_rows(&self.market.open, kinds) } else {
             catalog::search(&text, kinds, 200).into_iter().map(|id| MarketRow::Item { id, depth: 0 }).collect()
         };
@@ -38,7 +40,7 @@ impl Main {
         self.item_search.update(cx, |input, cx| input.set_value("", window, cx));
         self.list_market(cx);
         self.item_search.focus_handle(cx).focus(window, cx);
-        self.tell("打船名后按回车，或者双击一艘船", false, cx);
+        self.tell(t("Type a ship name and press Enter, or double-click a ship", "打船名后按回车，或者双击一艘船"), false, cx);
     }
 
     /// Unfolds the tree down to an item.
@@ -58,14 +60,14 @@ impl Main {
         let empty = self.market.rows.is_empty() && !self.item_search.read(cx).is_composing();
         v_flex().size_full()
             .child(div().w_full().p(px(5.)).child(Input::new(&self.item_search).xsmall().cleanable(true)))
-            .child(h_flex().w_full().flex_wrap().gap(px(3.)).px(px(5.)).pb(px(5.)).children(KINDS.iter().enumerate().map(|(index, (label, _))| {
+            .child(h_flex().w_full().flex_wrap().gap(px(3.)).px(px(5.)).pb(px(5.)).children(kinds().iter().enumerate().map(|(index, (label, _))| {
                 choice_button(("market-kind", index), *label, self.market.kind == index).on_click(cx.listener(move |this, _, _, cx| {
                     this.market.kind = index;
                     this.list_market(cx);
                     cx.notify();
                 }))
             })))
-            .when(empty, |view| view.child(muted("没有找到").px(px(6.))))
+            .when(empty, |view| view.child(muted(t("Nothing found", "没有找到")).px(px(6.))))
             .child(uniform_list("market", self.market.rows.len(), cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 range.filter_map(|index| Some(this.market_row(index, this.market.rows.get(index)?, cx))).collect::<Vec<_>>()
             })).track_scroll(&self.market.scroll).flex_1().min_h_0().w_full())
@@ -97,8 +99,8 @@ impl Main {
                     .children(slot.map(|(letter, color)| div().flex_none().text_size(px(10.)).text_color(color).child(letter)))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| if event.click_count() >= 2 { this.pick(id, window, cx) } else { this.look_at(id, cx) }))
                     .context_menu(move |menu, _, _| {
-                        let menu = choice(menu, &main, "装上", false, move |this, window, cx| this.pick(id, window, cx));
-                        choice(menu, &main, "在市场里找到它", false, move |this, window, cx| this.find_in_market(id, window, cx))
+                        let menu = choice(menu, &main, t("Fit it", "装上"), false, move |this, window, cx| this.pick(id, window, cx));
+                        choice(menu, &main, t("Find in market", "在市场里找到它"), false, move |this, window, cx| this.find_in_market(id, window, cx))
                     }).into_any_element()
             }
         }
@@ -122,12 +124,12 @@ impl Main {
                 .child(h_flex().w_full().flex_wrap().gap_x(px(8.)).children(catalog::quick_attributes(item).into_iter().map(|(name, value)| {
                     h_flex().gap(px(3.)).child(muted(name)).child(value)
                 })))
-                .when(variations.len() > 1, |view| view.child(v_flex().w_full().child(muted("其他版本")).children(variations.into_iter().enumerate().map(|(index, other)| {
+                .when(variations.len() > 1, |view| view.child(v_flex().w_full().child(muted(t("Variations", "其他版本"))).children(variations.into_iter().enumerate().map(|(index, other)| {
                     h_flex().w_full().h(px(20.)).gap(px(4.)).child(picture(other, 16., cx))
                         .child(clickable(("variation", index), catalog::name(other)).flex_1().min_w_0().truncate().when(other == item, |view| view.text_color(colors::accent2()))
                             .child(catalog::name(other)).on_click(cx.listener(move |this, _, _, cx| this.look_at(other, cx))))
                         .children(meta_mark(other))
-                        .children(row.filter(|_| other != item).map(|picked| mini(("swap", index), "更换").on_click(cx.listener(move |this, _, _, cx| this.replace(picked, other, cx)))))
+                        .children(row.filter(|_| other != item).map(|picked| mini(("swap", index), t("Swap", "更换")).on_click(cx.listener(move |this, _, _, cx| this.replace(picked, other, cx)))))
                 })))))))
     }
 
@@ -142,7 +144,7 @@ impl Main {
     pub(super) fn records_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let library = &self.store.library;
         let refs = self.fit.as_ref().and_then(|id| library.fits.get(id)).map(|fit| fit.refs.clone()).unwrap_or_default();
-        let characters = library.characters.values().map(|record| (record.id.clone(), record.name.clone(), format!("默认 {} 级", record.default_level))).collect();
+        let characters = library.characters.values().map(|record| (record.id.clone(), record.name.clone(), tf!("Level {} by default", "默认 {} 级", record.default_level))).collect();
         let damage = library.damage_patterns.values().map(|record| (record.id.clone(), record.name.clone(),
             [record.em, record.thermal, record.kinetic, record.explosive].map(|part| stats::text(part, 0)).join(" / "))).collect();
         let targets = library.target_profiles.values().map(|record| {
@@ -158,9 +160,9 @@ impl Main {
             }))
         };
         div().id("records").size_full().overflow_y_scrollbar().child(v_flex().w_full()
-            .child(list("character", "技能", refs.character_id, characters, cx))
-            .child(list("damage", "承受伤害（电磁 / 热能 / 动能 / 爆炸）", refs.damage_pattern_id, damage, cx))
-            .child(list("target", "目标", refs.target_profile_id, targets, cx)))
+            .child(list("character", t("Skills", "技能"), refs.character_id, characters, cx))
+            .child(list("damage", t("Incoming damage (EM / thermal / kinetic / explosive)", "承受伤害（电磁 / 热能 / 动能 / 爆炸）"), refs.damage_pattern_id, damage, cx))
+            .child(list("target", t("Target", "目标"), refs.target_profile_id, targets, cx)))
     }
 
     pub(super) fn use_record(&mut self, which: &str, record: String, cx: &mut Context<Self>) {
