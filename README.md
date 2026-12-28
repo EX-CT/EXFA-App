@@ -51,6 +51,8 @@ all computation runs locally in a Web Worker (Rust→WASM).
 * **EXFA MCP** (`packages/mcp`): engine-agnostic MCP server (search, validate, compute, compare,
   optimise) for AI agents. Binary `exfa-mcp`, package `@ex-ct/exfa-mcp`; see
   [`packages/mcp/README.md`](packages/mcp/README.md).
+* **EXFA Desktop** (`apps/desktop`): a native Windows program (Rust, GPUI Kit) with the engine compiled in. It keeps the
+  library as a folder of files on disk. See [its README](apps/desktop/README.md).
 
 ## Data and engine inputs (CI / Pages)
 

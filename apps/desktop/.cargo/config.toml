@@ -1,0 +1,3 @@
+# Used unless EXFA_DATASET is already set. README.md says how to get the file.
+[env]
+EXFA_DATASET = { value = "data/dataset.json.gz", relative = true }

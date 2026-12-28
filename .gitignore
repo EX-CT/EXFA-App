@@ -21,3 +21,7 @@ apps/web/public/engines/
 apps/web/public/build-info.json
 apps/web/public/prices/
 __pycache__/
+
+# Desktop app
+apps/desktop/target/
+apps/desktop/data/
