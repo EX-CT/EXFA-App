@@ -48,7 +48,7 @@ async function main() {
   const ds = new Dataset(cfg.dataset);
   log(`dataset ${cfg.dataset}: ${ds.types.size} types, sde ${ds.sdeBuild}, indexed in ${Math.round(ds.loadMs)} ms`);
   const engine = createAdapter(cfg);
-  const ctx: ServerDeps = { ds, engine, defaultSkillLevel: cfg.defaultSkillLevel, maxBatch: cfg.maxBatch };
+  const ctx: ServerDeps = { ds, engine, defaultSkillLevel: cfg.defaultSkillLevel, maxBatch: cfg.maxBatch, library: cfg.library };
   // EXFA_PRICES: injected price file (path, URL or `latest`) loaded into the engine before serving. An explicit
   // path / URL that fails is fatal; `latest` without network and cache only warns (the embedded snapshot applies).
   if (process.env.EXFA_PRICES) {

@@ -1,0 +1,403 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "copilot_step",
+  "description": "Change a fit in the EXFA Desktop app while the user watches. The app plays every step on a draft: a cursor goes to the module, the change and its effect on the numbers appear. The user's fit is not touched until they choose a version. Use it when the user wants a fit changed or improved; begin with `goal`, `options` and `steps`, look at the numbers and problems that come back, correct what is wrong with more steps, then call copilot_ask. The user may write to you or decide at any time: that is in the answer. Numbers are calculated by the app with the skills the user chose for the fit.",
+  "type": "object",
+  "properties": {
+    "goal": {
+      "description": "what you are after, in one sentence and in the user's language; needed when you begin",
+      "type": "string"
+    },
+    "fit": {
+      "description": "id or name of a fit in the library, when you begin (default: the one the user has open)",
+      "type": "string"
+    },
+    "ship": {
+      "description": "instead of `fit`: a hull, to build a fit from nothing",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      ]
+    },
+    "restart": {
+      "description": "give up what is on screen and begin again",
+      "type": "boolean"
+    },
+    "options": {
+      "description": "the versions you work on; give new ones when you begin them, the others stay. Two or three to choose from are better than one",
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "description": "short, e.g. A"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "what the user reads: a few words on what it is good at"
+          },
+          "text": {
+            "description": "one sentence on what it gains and what it costs",
+            "type": "string"
+          },
+          "from": {
+            "description": "key of an earlier option to go on from (default: the original)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      }
+    },
+    "steps": {
+      "description": "one idea per step",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "option": {
+            "type": "string",
+            "minLength": 1,
+            "description": "key of the option it belongs to"
+          },
+          "text": {
+            "type": "string",
+            "description": "why, in a short sentence for the user"
+          },
+          "changes": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "swap"
+                    },
+                    "out": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "description": "name (English or Chinese) or type id"
+                    },
+                    "into": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "description": "name (English or Chinese) or type id"
+                    },
+                    "count": {
+                      "description": "default: all of them",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "out",
+                    "into"
+                  ],
+                  "description": "replace a fitted module, drone, implant … by another of the same slot; ammo stays when it still fits"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "add"
+                    },
+                    "item": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "description": "name (English or Chinese) or type id"
+                    },
+                    "count": {
+                      "description": "default 1",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "charge": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "description": "name (English or Chinese) or type id"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "offline",
+                        "online",
+                        "active",
+                        "overheated"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "item"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "remove"
+                    },
+                    "item": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "description": "name (English or Chinese) or type id"
+                    },
+                    "count": {
+                      "description": "default: all of them",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "item"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "load"
+                    },
+                    "item": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "description": "the module"
+                    },
+                    "charge": {
+                      "anyOf": [
+                        {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          ],
+                          "description": "name (English or Chinese) or type id"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "ammo or script; null unloads"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "item",
+                    "charge"
+                  ],
+                  "description": "load every module of this type"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "state"
+                    },
+                    "item": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "description": "name (English or Chinese) or type id"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "offline",
+                        "online",
+                        "active",
+                        "overheated"
+                      ]
+                    },
+                    "count": {
+                      "description": "default: all of them",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "item",
+                    "state"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "quantity"
+                    },
+                    "item": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "description": "name (English or Chinese) or type id"
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "active": {
+                      "description": "drones in space",
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "item",
+                    "count"
+                  ],
+                  "description": "how many drones, fighters or cargo items"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "mode"
+                    },
+                    "item": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "description": "name (English or Chinese) or type id"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "item"
+                  ],
+                  "description": "tactical mode of a tactical destroyer"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "op": {
+                      "type": "string",
+                      "const": "fit"
+                    },
+                    "eft": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "op",
+                    "eft"
+                  ],
+                  "description": "everything at once, as EFT text; prefer single changes, the user can follow them"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "option",
+          "text",
+          "changes"
+        ]
+      }
+    }
+  }
+}

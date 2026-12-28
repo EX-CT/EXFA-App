@@ -1,0 +1,772 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "show",
+  "description": "Put one page in front of the user in the EXFA Desktop app: a headline, text and blocks (a fit, fits side by side, a graph, a fleet against its opponents). Use it when the user wants to see a result, after working it out with the other tools. The app calculates every number itself, with the user's default character, so do not repeat numbers in the text that were computed with other skills. Fits travel as EFT text: module states other than offline, tactical modes, implants outside the EFT and mutations are not kept. Each call replaces the page before it. Returns whether the app showed it and what it could not show.",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "headline of the page, in the user's language"
+    },
+    "text": {
+      "description": "Markdown under the headline: the answer in a few sentences",
+      "type": "string"
+    },
+    "fits": {
+      "description": "fits used by the blocks, by a key of your choice",
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "name shown to the user",
+            "type": "string"
+          },
+          "id": {
+            "description": "a fit of the user's library, instead of eft / dna / fit",
+            "type": "string"
+          },
+          "eft": {
+            "description": "EFT text as exported by the game / Pyfa",
+            "type": "string"
+          },
+          "dna": {
+            "description": "ship DNA, e.g. 587:2889;3:… (also <url=fitting:…> links)",
+            "type": "string"
+          },
+          "fit": {
+            "description": "FitRequest JSON (contract v1); names may replace ids",
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "number",
+                "const": 1
+              },
+              "ship": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ],
+                    "description": "type id or (English/Chinese) name"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type_id": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "mode_type_id": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "mode": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ],
+                        "description": "type id or (English/Chinese) name"
+                      }
+                    },
+                    "additionalProperties": {}
+                  }
+                ]
+              },
+              "character": {
+                "type": "object",
+                "properties": {
+                  "skills": {
+                    "type": "object",
+                    "properties": {
+                      "default_level": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 5
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "levels": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 5
+                        }
+                      }
+                    }
+                  },
+                  "security_status": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": {}
+              },
+              "modules": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "EFT-style line, e.g. \"200mm AutoCannon II, EMP S\" or \"Damage Control II /offline\""
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type_id": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "slot": {
+                          "type": "string",
+                          "enum": [
+                            "high",
+                            "mid",
+                            "low",
+                            "rig",
+                            "subsystem",
+                            "service"
+                          ]
+                        },
+                        "state": {
+                          "description": "default: active for activatable modules, else online",
+                          "type": "string",
+                          "enum": [
+                            "offline",
+                            "online",
+                            "active",
+                            "overheated"
+                          ]
+                        },
+                        "charge_type_id": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "charge": {
+                          "description": "charge id or name",
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "mutation": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "spool": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": {}
+                    }
+                  ]
+                }
+              },
+              "drones": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "\"Hobgoblin II x5\""
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type_id": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "active": {}
+                      },
+                      "additionalProperties": {}
+                    }
+                  ]
+                }
+              },
+              "fighters": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "\"Hobgoblin II x5\""
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type_id": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "active": {}
+                      },
+                      "additionalProperties": {}
+                    }
+                  ]
+                }
+              },
+              "implants": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "description": "type id or (English/Chinese) name"
+                }
+              },
+              "boosters": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ],
+                      "description": "type id or (English/Chinese) name"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type_id": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "side_effects": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          }
+                        }
+                      },
+                      "additionalProperties": {}
+                    }
+                  ]
+                }
+              },
+              "cargo": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "\"Hobgoblin II x5\""
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type_id": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "active": {}
+                      },
+                      "additionalProperties": {}
+                    }
+                  ]
+                }
+              },
+              "fleet": {
+                "description": "{buffs:[{buff_id,value}], booster_fits:[FitRequest]}",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "projected": {
+                "description": "[{kind:\"module\"|\"drone\"|\"fighter\"|\"fit\", module|drone|fighter|fit, amount, distance_m}]",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "environment": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "damage_pattern": {
+                "description": "{em,thermal,kinetic,explosive} or {builtin: name}",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": [
+                        "number",
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "target_profile": {
+                "description": "{signature_radius,max_velocity,em,…} or {builtin: name}",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": [
+                        "number",
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "overrides": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                }
+              },
+              "options": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "ship"
+            ],
+            "additionalProperties": {}
+          }
+        }
+      }
+    },
+    "blocks": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "description": "Markdown"
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "fit"
+              },
+              "fit": {
+                "type": "string",
+                "description": "key of `fits`, or the id or name of a fit in the user's library"
+              },
+              "text": {
+                "description": "Markdown shown with the block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "fit"
+            ],
+            "description": "one fit with its modules and main numbers"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "compare"
+              },
+              "fits": {
+                "minItems": 2,
+                "maxItems": 6,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "description": "key of `fits`, or the id or name of a fit in the user's library"
+                }
+              },
+              "text": {
+                "description": "Markdown shown with the block",
+                "type": "string"
+              },
+              "best": {
+                "description": "the one you recommend",
+                "type": "string"
+              },
+              "metrics": {
+                "description": "rows (default: the usual ten)",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "dps",
+                    "weapon_dps",
+                    "drone_dps",
+                    "volley",
+                    "dps_vs_target",
+                    "weapon_range",
+                    "tracking",
+                    "module_range",
+                    "ehp",
+                    "tank",
+                    "tank_sustained",
+                    "cap_delta",
+                    "cap_stable",
+                    "cap_time",
+                    "speed",
+                    "align",
+                    "sig",
+                    "lock_range",
+                    "scan_res",
+                    "cpu_left",
+                    "pg_left",
+                    "price",
+                    "problems"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "type",
+              "fits"
+            ],
+            "description": "fits side by side"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "graph"
+              },
+              "graph": {
+                "type": "string",
+                "enum": [
+                  "dps",
+                  "capacitor",
+                  "speed",
+                  "lock"
+                ]
+              },
+              "fits": {
+                "minItems": 1,
+                "maxItems": 6,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "description": "key of `fits`, or the id or name of a fit in the user's library"
+                }
+              },
+              "text": {
+                "description": "Markdown shown with the block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "graph",
+              "fits"
+            ],
+            "description": "dps over distance, capacitor over time, speed over time, or lock time over target signature"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "fleet"
+              },
+              "text": {
+                "description": "Markdown shown with the block",
+                "type": "string"
+              },
+              "group": {
+                "description": "id of a fleet in the user's library, instead of ships and relations",
+                "type": "string"
+              },
+              "ships": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "fit": {
+                      "type": "string",
+                      "description": "key of `fits`, or the id or name of a fit in the user's library"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "side": {
+                      "type": "string",
+                      "enum": [
+                        "friendly",
+                        "hostile"
+                      ]
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "fit"
+                  ]
+                }
+              },
+              "relations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "project",
+                        "command",
+                        "attack"
+                      ]
+                    },
+                    "source": {
+                      "type": "string",
+                      "description": "ship id"
+                    },
+                    "targets": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "ship ids"
+                    },
+                    "items": {
+                      "description": "modules / drones used, by name or type id (default: all that can be)",
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          }
+                        ]
+                      }
+                    },
+                    "amount": {
+                      "type": "number"
+                    },
+                    "distance_m": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "source",
+                    "targets"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "description": "a fleet and its opponents, as in compute_group"
+          }
+        ]
+      },
+      "description": "shown from top to bottom"
+    }
+  },
+  "required": [
+    "title",
+    "blocks"
+  ]
+}

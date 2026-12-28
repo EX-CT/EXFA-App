@@ -1,0 +1,35 @@
+name: desktop
+on:
+  push:
+    branches: [main]
+    paths: [apps/desktop/**, engine.lock, .github/workflows/desktop.yml]
+  pull_request:
+    paths: [apps/desktop/**, engine.lock, .github/workflows/desktop.yml]
+jobs:
+  desktop:
+    # apps/desktop: logic and headless window tests, then the program itself.
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run: { shell: bash, working-directory: apps/desktop }
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Same engine as the web app, and the dataset it was built with
+        run: |
+          . ../../engine.lock
+          test "$(grep -c "EXFA-Engine\", tag = \"$ENGINE_TAG\"" Cargo.toml)" = 2
+          gh release download "$ENGINE_TAG" -R EX-CT/EXFA-Engine -p release.json -D "$RUNNER_TEMP"
+          mkdir -p data
+          gh release download "$(jq -r .sde_tag "$RUNNER_TEMP/release.json")" -R EX-CT/EXFA-Data -p 'dataset-*.json.gz' -O data/dataset.json.gz
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: apps/desktop }
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+        if: github.event_name == 'push'
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: exfa-desktop-windows
+          path: apps/desktop/target/release/exfa-desktop.exe
