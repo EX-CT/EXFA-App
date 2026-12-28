@@ -3,14 +3,14 @@
 // picked folders all map through the format's library folder, and every JSON import goes through migrate + mergeLibrary.
 import { useState } from 'react';
 import { t } from '../i18n';
-import { migrateFitDocument, packageGroup, type Package } from '@exfa/format';
+import { migrateFitDocument, type Package } from '@exfa/format';
 import type { Dataset } from '../data/dataset';
 import { uid, type FitDoc, type Library } from '../fit/model';
 import type { FitStats } from '../engine/adapter';
-import { entityWs, importPackage, mergeLibrary, packageToFile, parseBackup } from '../fit/library';
+import { entityWs, importPackage, mergeLibrary, parseBackup } from '../fit/library';
 import { exportFit, exportShipstats, importFits, type ExportFormat } from '../formats';
 import { isSqlite } from '../formats/pyfadb';
-import { dirPickerSupported, docToFile, filesToLibrary, isZip, pickDir, problemNotes, readLibraryFromDir, splitPackages, unzipFiles, writeLibraryToDir, zipLibrary } from '../formats/zipfiles';
+import { dirPickerSupported, filesToLibrary, isZip, pickDir, installNotes, problemNotes, readLibraryFromDir, shareFile, splitPackages, unzipFiles, writeLibraryToDir, zipLibrary } from '../formats/zipfiles';
 import { notify } from './notify';
 
 const EXPORTS: [ExportFormat, string][] = [['eft', 'Export EFT'], ['dna', 'Export DNA'], ['esi', 'Export ESI JSON'], ['xml', 'Export XML'], ['multibuy', 'Export multibuy'], ['shipstats', 'Export ship stats']];
@@ -34,19 +34,18 @@ export function ImportExport({ ds, fit, lib, stats, calc, wsId, onImport, onLib 
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [groupId, setGroupId] = useState('');
+  const [skills, setSkills] = useState(false);
   const wsGroups = Object.values(lib.groups ?? {}).filter((g) => entityWs(lib, g.id) === wsId);
 
-  /** Merge an exfa/package@1 into the active workspace (rename-on-conflict via the format package). */
+  /** Install an exfa/package@1 into the active workspace. */
   const mergePackageIntoLib = (pkg: Package, what: string) => {
     const r = importPackage(lib, pkg, wsId);
     onLib(r.lib);
-    const fits = Object.keys(pkg.library?.fits ?? {}).length;
-    const groups = Object.keys(pkg.library?.groups ?? {}).length;
-    const text = `${what}: ${t('package')} (${fits} ${t('fit(s)')}${groups ? `, ${groups} ${t('group(s)')}` : ''})${r.issues.length ? ` · ${t('warnings')}: ${r.issues.join('; ')}` : ''}`;
+    const text = `${what}: ${installNotes(r.result)}`;
     setMsg(text);
-    notify({ kind: r.issues.length ? 'info' : 'ok', text });
+    notify({ kind: r.result.kept.length ? 'info' : 'ok', text });
   };
-  /** Merge a file set: exfa/package@1 documents via mergePackage, the rest as a regular library (into `wsId`). */
+  /** Merge a file set: exfa/package@1 documents are installed, the rest as a regular library (into `wsId`). */
   const mergeFilesIntoLib = (files: Parameters<typeof filesToLibrary>[0], what: string) => {
     const { packages, files: rest } = splitPackages(files);
     let l = lib;
@@ -57,7 +56,7 @@ export function ImportExport({ ds, fit, lib, stats, calc, wsId, onImport, onLib 
       const m = mergeLibrary(l, library, wsId); l = m.lib; added = m.added.length; updated = m.updated.length; skipped = m.skipped.length;
       issues.push(...problemNotes(problems));
     }
-    for (const p of packages) { const r = importPackage(l, p, wsId); l = r.lib; issues.push(...r.issues); }
+    for (const p of packages) { try { l = importPackage(l, p, wsId).lib; } catch (e) { issues.push((e as Error).message); } }
     onLib(l);
     const text = `${what}: ${t('导入')} ${added}，${t('更新')} ${updated}，${t('跳过')} ${skipped}${packages.length ? `，${packages.length} ${t('package(s)')}` : ''}${issues.length ? ` · ${t('warnings')}: ${issues.join('; ')}` : ''}`;
     setMsg(text);
@@ -117,15 +116,17 @@ export function ImportExport({ ds, fit, lib, stats, calc, wsId, onImport, onLib 
   };
   const exportDoc = () => {
     if (!fit) return;
-    const file = docToFile(lib, fit);
-    download(file.path.slice(file.path.lastIndexOf('/') + 1), file.text, 'application/json');
+    const file = shareFile(lib, { kind: 'fit', id: fit.id }, { characters: skills ? 'skills' : 'none' });
+    download(file.path, file.text, 'application/json');
   };
   const exportGroup = () => {
     const g = groupId ? lib.groups[groupId] : null;
     if (!g) return;
-    const file = packageToFile(packageGroup(lib, g), g.name || 'group');
-    download(file.path.slice(file.path.lastIndexOf('/') + 1), file.text, 'application/json');
-    setMsg(`${t('exported')}: ${g.name} (exfa/package@1)`);
+    try {
+      const file = shareFile(lib, { kind: 'group', id: g.id }, { characters: skills ? 'skills' : 'none' });
+      download(file.path, file.text, 'application/json');
+      setMsg(`${t('exported')}: ${g.name} (exfa/package@1)`);
+    } catch (e) { setMsg((e as Error).message); }
   };
   const exportZip = () => {
     download(`exfa-library-${today()}.zip`, zipLibrary(lib), 'application/zip');
@@ -165,7 +166,7 @@ export function ImportExport({ ds, fit, lib, stats, calc, wsId, onImport, onLib 
       <div className="row">
         <button onClick={() => void doImport(text)} disabled={busy || !text.trim()}>{t('Import')}</button>
         <button className="paste-clipboard" title={t('Read a fit from the clipboard and import it')} onClick={() => navigator.clipboard?.readText().then((c) => { setText(c); if (c.trim()) void doImport(c); else setMsg(t('the clipboard is empty')); }, () => setMsg(t('clipboard not readable: paste into the box above')))}>{t('Import from clipboard')}</button>
-        <label className="filebtn">{t('Import file…')} <input type="file" className="importfile" accept=".xml,.cfg,.txt,.json,.eft,.db,.zip" onChange={(e) => void onFile(e.target.files?.[0])} /></label>
+        <label className="filebtn">{t('Import file…')} <input type="file" className="importfile" accept=".xml,.cfg,.txt,.json,.eft,.db,.zip" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; void onFile(file); }} /></label>
         {dirPickerSupported() && <button className="import-dir" onClick={() => void importDir()} title={t('Import every .exfa.json document from a picked folder')}>{t('Import folder…')}</button>}
       </div>
       <div className="row">
@@ -173,7 +174,8 @@ export function ImportExport({ ds, fit, lib, stats, calc, wsId, onImport, onLib 
         <button disabled={busy || !fit} onClick={() => void share()}>{t('Share link')}</button>
       </div>
       <div className="row">
-        <button className="export-exfa" disabled={!fit} title={t('Current fit as an exfa/package@1 document with its dependency closure')} onClick={exportDoc}>{t('Export .exfa.json')}</button>
+        <button className="export-exfa" disabled={!fit} title={t('Current fit with everything it needs, for other people: without folder, edit history and character')} onClick={exportDoc}>{t('Export .exfa.json')}</button>
+        <label className="export-skills" title={t('Off: the fit is shown with all skills at V. On: your skill levels go along, without the character name.')}><input type="checkbox" checked={skills} onChange={(e) => setSkills(e.target.checked)} /> {t('with my skill levels')}</label>
         <button className="export-zip" title={t('Whole library as a zip (folder structure from format toFiles)')} onClick={exportZip}>{t('Export library (.zip)')}</button>
         {dirPickerSupported() && <button className="export-dir" title={t('Write the library into a picked folder (format toFiles layout)')} onClick={() => void exportDir()}>{t('Export to folder…')}</button>}
       </div>

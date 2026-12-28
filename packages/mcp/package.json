@@ -33,7 +33,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@exfa/format": "github:EX-CT/EXFA-Format#5f99c03c6e86621d37c52482c37ab7e62bc49ea5",
+    "@exfa/format": "github:EX-CT/EXFA-Format#v1.4.0",
     "@types/node": "^26.6.4",
     "typescript": "^7.0.2"
   },

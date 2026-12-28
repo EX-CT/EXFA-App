@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { checkPackage } from '@exfa/format';
 import { emptyLibrary, newFit } from '../fit/model';
 import { mergeLibrary } from '../fit/library';
-import { docToFile, filesToLibrary, isZip, libraryToFiles, readLibraryFromDir, splitPackages, unzipFiles, writeLibraryToDir, zipLibrary, type DirHandle } from './zipfiles';
+import { filesToLibrary, isZip, libraryToFiles, readLibraryFromDir, shareFile, splitPackages, unzipFiles, writeLibraryToDir, zipLibrary, type DirHandle } from './zipfiles';
 import type { Library } from '../fit/model';
 
 /** The part of FileSystemDirectoryHandle the app uses, in memory. */
@@ -49,16 +50,21 @@ describe('formats/zipfiles', () => {
     expect(m.added).toEqual([]);
     expect(m.skipped.sort()).toEqual(['a', 'b']);
   });
-  it('web.unit.zipfiles-docfile: a single document exports as an exfa/package@1 file under its folder', () => {
-    const l = { ...lib(), fits: { x9: { ...newFit(587, 'My Fit'), id: 'x9', folder: 'A/B' } } };
-    const f = docToFile(l, l.fits.x9);
-    expect(f.path).toBe('A/B/My Fit.x9.exfa.json');
+  it('web.unit.zipfiles-docfile: a fit exports as an exfa/package@1 file without folder, history or character', () => {
+    const base = newFit(587, 'My Fit');
+    const l: Library = { ...lib(), characters: { ...emptyLibrary().characters, me: { id: 'me', name: 'Real Name', default_level: 3, levels: {} } },
+      fits: { x9: { ...base, id: 'x9', folder: 'A/B', history: [{ at: 'x', fit: base.fit }], refs: { ...base.refs, character_id: 'me' } } } };
+    const f = shareFile(l, { kind: 'fit', id: 'x9' });
+    expect(f.path).toBe('My Fit.x9.exfa.json');
+    expect(f.text).not.toMatch(/Real Name|A\/B/);
+    expect(shareFile(l, { kind: 'fit', id: 'x9' }, { characters: 'skills' }).text).toContain('"default_level": 3');
     const parsed = JSON.parse(f.text);
     expect(parsed.format).toBe('exfa/package@1');
     expect(parsed.root).toEqual({ kind: 'fit', id: 'x9' });
     expect(parsed.library.fits.x9.name).toBe('My Fit');
-    expect(parsed.library.fits.x9.folder).toBe('A/B');
-    // import side: splitPackages routes it through mergePackage, not fromFiles
+    expect(parsed.library.fits.x9.history).toEqual([]);
+    expect(checkPackage(parsed)).toEqual([]);
+    // import side: splitPackages routes it through importPackage, not fromFiles
     const { packages, files } = splitPackages([f]);
     expect(packages).toHaveLength(1);
     expect(files).toHaveLength(0);

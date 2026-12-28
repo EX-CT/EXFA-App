@@ -1,7 +1,7 @@
 // docs/27 §7: configuration groups (compileGroup into one engine batch request), §5.4 workspaces (doc.ui.ws +
-// index ws map) and package import (mergePackage into the active workspace).
+// index ws map) and package import (into the active workspace).
 import { describe, expect, it } from 'vitest';
-import { compileGroup, packageFit, type Group } from '@exfa/format';
+import { compileGroup, packageFit, sharePackage, type Group } from '@exfa/format';
 import { emptyLibrary, newFit, type Library } from './model';
 import {
   DEFAULT_WS, addGroupActor, docWs, entityWs, filterWorkspace, importPackage, mergeLibrary, newGroupDoc,
@@ -99,21 +99,28 @@ describe('fit/library workspaces (docs/27 §5.4)', () => {
     // the same merge again skips the identical doc
     expect(mergeLibrary(m.lib, { fits: { in1: inc } }, 'ws2').skipped).toEqual(['in1']);
   });
-  it('web.unit.ws-package: importPackage merges a fit package (rename-on-conflict) into the active workspace', () => {
+  it('web.unit.ws-package: importPackage installs into the active workspace and never overwrites or duplicates', () => {
     const src = lib();
-    const pkg = packageFit(src, src.fits.a);
-    expect(pkg.format).toBe('exfa/package@1');
-    // a foreign library (no 'a'): fit lands tagged ws2
+    const pkg = sharePackage(src, { kind: 'fit', id: 'a' });
     const dst = { ...lib(), fits: { b: lib().fits.b } };
     const r = importPackage(dst, pkg, 'ws2');
     expect(docWs(r.lib.fits.a)).toBe('ws2');
-    // same id + different content -> rename policy mints a new id and reports it
-    const clash = { ...lib(), fits: { a: { ...src.fits.a, name: 'Different', modified: '2000-01-01T00:00:00.000Z' } } };
+    expect(dst.fits).not.toHaveProperty('a');
+    // the same package again adds nothing
+    expect(Object.keys(importPackage(r.lib, pkg, 'ws2').lib.fits)).toEqual(Object.keys(r.lib.fits));
+    // the same id with other content stays, the package's fit gets a new id
+    const clash = { ...lib(), fits: { a: { ...src.fits.a, name: 'Different' } } };
     const r2 = importPackage(clash, pkg, 'ws2');
     expect(r2.lib.fits.a.name).toBe('Different');
-    const imported = Object.entries(r2.lib.fits).find(([k]) => k.startsWith('imp-'));
-    expect(imported?.[1].name).toBe('Brawler');
+    expect(r2.lib.fits[r2.result.root.id].name).toBe('Brawler');
     expect(Object.keys(r2.lib.fits)).toHaveLength(2);
-    expect(r2.issues.length).toBeGreaterThan(0);
+  });
+  it('web.unit.package-problems: old packages with a deleted booster load, damaged ones are refused', () => {
+    const src = lib();
+    src.fits.a = { ...src.fits.a, links: { booster_fit_ids: ['gone'], projected_fits: [] } };
+    const r = importPackage({ ...lib(), fits: {} }, packageFit(src, src.fits.a), DEFAULT_WS);
+    expect(r.lib.fits.a.links.booster_fit_ids).toEqual([]);
+    const bad = packageFit(src, src.fits.a); (bad.library.fits.a as { name: unknown }).name = 5;
+    expect(() => importPackage(lib(), bad, DEFAULT_WS)).toThrow('WRONG_TYPE');
   });
 });

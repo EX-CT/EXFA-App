@@ -1,7 +1,7 @@
 // Fit library operations (pure functions over Library): folders, tags, search, rename / duplicate / delete, and the
 // JSON backup format. The UI (ui/FitBrowser.tsx) and the persistence layer (store/) build on these. Documents are
 // exfa/fit@1 (FitDocument); legacy libraries are upgraded by @exfa/format migrate.
-import { mergePackage, migrate, newGroup } from '@exfa/format';
+import { checkPackage, cleanPackage, installPackage, migrate, newGroup, type InstallResult } from '@exfa/format';
 import type { Dataset } from '../data/dataset';
 import { uid, type FitDoc, type Fleet, type Group, type GroupActor, type GroupRelation, type Library, type Package } from './model';
 
@@ -338,20 +338,19 @@ export function wsRegister(lib: Library, ws: string, patch: { folders?: string[]
 }
 
 // ---- Packages (exfa/package@1): dependency-closure import/export ----
-/** Merges an exfa/package@1 into the library (rename-on-conflict) and tags everything it carries with the active
- *  workspace. Package fit docs keep `ui.ws` through conflict renames; new groups/fleets get a `ws` map entry. */
-export function importPackage(lib: Library, pkg: Package, ws: string): { lib: Library; issues: string[] } {
-  const p = structuredClone(pkg);
-  for (const d of Object.values(p.library.fits ?? {})) d.ui = { ...(d.ui ?? {}), ws };
+/** Installs an exfa/package@1 by the sharing rules (docs/sharing.md in EXFA-Format): what the user changed is never
+ *  overwritten, the same package twice adds nothing. New fits and groups land in workspace `ws`. Throws a FormatError. */
+export function importPackage(lib: Library, pkg: Package, ws: string): { lib: Library; result: InstallResult } {
+  const problems = checkPackage(pkg);
+  // Packages from before 1.4.0 may name fits that were already deleted; the shared form leaves those references out.
+  const old = problems.length > 0 && problems.every((p) => p.code === 'MISSING_RECORD' && p.path !== 'root.id');
   const next = structuredClone(lib) as Library & WsFields;
-  const beforeGroups = new Set(Object.keys(next.groups ?? {}));
-  const beforeFleets = new Set(Object.keys(next.fleets ?? {}));
-  const res = mergePackage(next, p, { onConflict: 'rename' });
-  const wsMap = { ...(next.ws ?? {}) };
-  for (const id of Object.keys(next.groups ?? {})) if (!beforeGroups.has(id)) wsMap[id] = ws;
-  for (const id of Object.keys(next.fleets ?? {})) if (!beforeFleets.has(id)) wsMap[id] = ws;
-  next.ws = wsMap;
-  return { lib: next, issues: res.issues };
+  const result = installPackage(next, old ? cleanPackage(pkg, { characters: 'skills' }) : pkg);
+  for (const { kind, id } of result.added) {
+    if (kind === 'fit') next.fits[id].ui = { ws };
+    else next.ws = { ...(next.ws ?? {}), [id]: ws };
+  }
+  return { lib: next, result };
 }
 /** Serializes a package as one `.exfa.json` file (name fit/group + root id, same convention as toFiles). */
 export const packageToFile = (pkg: Package, label: string): { path: string; text: string } => ({

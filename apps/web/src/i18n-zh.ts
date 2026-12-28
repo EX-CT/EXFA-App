@@ -121,6 +121,9 @@ export const ZH: Record<string, string> = {
   'characters': '角色',
   'deleted': '已删除',
   'exported': '已导出', 'files written': '个文件已写入', 'old files removed': '个旧文件已清理', 'fits that are only in the folder were kept': '个仅在该文件夹中的配置已保留', 'fits are newer in the folder and were kept': '个配置在文件夹中更新，已保留', 'files could not be read and were left alone': '个文件无法读取，未改动',
+  'already there': '个已存在', 'changed by you and kept': '个你改过，已保留', 'with my skill levels': '附带我的技能等级',
+  'Current fit with everything it needs, for other people: without folder, edit history and character': '当前配置及其依赖，用于发给别人：不含文件夹、编辑历史和角色',
+  'Off: the fit is shown with all skills at V. On: your skill levels go along, without the character name.': '不勾选：对方看到的是全技能 V 级。勾选：附带你的技能等级，不含角色名。',
   'not readable': '无法读取', 'older copies of the same fit were ignored': '个相同配置的旧副本已忽略',
   'folder': '文件夹',
   'folder (a/b)': '文件夹（a/b）',
@@ -385,7 +388,6 @@ export const ZH: Record<string, string> = {
   
   
   'package': '包', 'package(s)': '个包',
-  'Current fit as an exfa/package@1 document with its dependency closure': '当前配置及其依赖项导出为 exfa/package@1 文档',
   'Group with its actor fits and dependencies as exfa/package@1': '配置组及其角色配置与依赖项导出为 exfa/package@1',
   'Export group (.exfa.json)': '导出配置组 (.exfa.json)',
 };

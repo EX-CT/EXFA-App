@@ -722,7 +722,17 @@ try {
   const docFile = await waitFile('.exfa.json');
   const docJson = docFile ? JSON.parse(fs.readFileSync(path.join(dlDir, docFile), 'utf8')) : null;
   const pkgFit = docJson?.library?.fits?.[docJson?.root?.id ?? ''];
-  check('web.e2e.exfa-export: current fit exports as an exfa/package@1 .exfa.json document with dependency closure', docJson?.format === 'exfa/package@1' && docJson?.root?.kind === 'fit' && !!pkgFit?.fit?.ship?.type_id, docFile ?? 'no file');
+  check('web.e2e.exfa-export: current fit exports as an exfa/package@1 .exfa.json document with dependency closure', docJson?.format === 'exfa/package@1' && docJson?.root?.kind === 'fit' && !!pkgFit?.fit?.ship?.type_id && !pkgFit.folder && !pkgFit.ui && !pkgFit.modified && !pkgFit.history.length, docFile ?? 'no file');
+  // The file as a site would hand it out: the first import adds a fit with its origin, the second one adds nothing.
+  const published = path.join(dlDir, 'published.json');
+  fs.writeFileSync(published, JSON.stringify({ ...docJson, publication: { id: 'e2e', revision: 1, url: 'https://site.example/e2e' } }));
+  const install = async () => {
+    await p.evaluate(() => { const m = [...document.querySelectorAll('.import-export p.muted')].pop(); if (m) m.textContent = ''; });
+    await (await p.$('.importfile')).uploadFile(published);
+    return p.waitForFunction(() => { const m = [...document.querySelectorAll('.import-export p.muted')].pop()?.textContent; return m && /published/.test(m) && m; }, { timeout: 15000 }).then((h) => h.jsonValue()).catch(() => '');
+  };
+  const installed = [await install(), await install()];
+  check('web.e2e.package-install: a published fit installs once and is recognised the second time', /(added|新增)/.test(installed[0]) && !/(added|新增)/.test(installed[1]) && /(already there|已存在)/.test(installed[1]), installed.join(' | '));
   await p.click('.export-zip');
   const zipFile = await waitFile('.zip');
   const zipBytes = zipFile ? fs.readFileSync(path.join(dlDir, zipFile)) : null;

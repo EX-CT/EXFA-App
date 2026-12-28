@@ -1,9 +1,9 @@
 // File-level library transfer: format toFiles/fromFiles (library.exfa.json index + one .exfa.json document per fit,
 // folders mapped to directories) packed as a zip via fflate, or written to / read from a picked directory.
 import { strToU8, strFromU8, zipSync, unzipSync } from 'fflate';
-import { openFolder, packageFit, readFolder, syncFolder, toFiles, type FolderIO, type FolderProblem, type FormatFile, type Package } from '@exfa/format';
-import { mergeWorkspaces, normFolder, packageToFile, type WsFields } from '../fit/library';
-import type { FitDoc, Library } from '../fit/model';
+import { openFolder, readFolder, sharePackage, syncFolder, toFiles, type FolderIO, type FolderProblem, type FormatFile, type InstallResult, type Package, type ShareOptions } from '@exfa/format';
+import { mergeWorkspaces, packageToFile, type WsFields } from '../fit/library';
+import type { Library } from '../fit/model';
 import { t } from '../i18n';
 
 export const LIBRARY_ZIP_NAME = 'exfa-library.zip';
@@ -11,13 +11,10 @@ export const LIBRARY_ZIP_NAME = 'exfa-library.zip';
 /** Library -> format file set (index + documents under folder paths). */
 export const libraryToFiles = (lib: Library): FormatFile[] => toFiles(lib);
 
-/** Single document -> one .exfa.json carrying its dependency closure (exfa/package@1; docs/27 §5.4).
- *  Kept under the fit's folder path like other toFiles documents. */
-export function docToFile(lib: Library, doc: FitDoc): FormatFile {
-  const file = packageToFile(packageFit(lib, doc), doc.name || 'fit');
-  const folder = normFolder(doc.folder);
-  return folder ? { ...file, path: `${folder}/${file.path}` } : file;
-}
+/** A fit or group with everything it needs, as a file for other people (exfa/package@1): without folder, edit history
+ *  and character, see docs/sharing.md in EXFA-Format. */
+export const shareFile = (lib: Library, root: Package['root'], options?: ShareOptions): FormatFile =>
+  packageToFile(sharePackage(lib, root, options), (root.kind === 'fit' ? lib.fits : lib.groups)[root.id]?.name || root.kind);
 
 /** Splits a file set into exfa/package@1 documents and regular library files (for filesToLibrary). */
 export function splitPackages(files: FormatFile[]): { packages: Package[]; files: FormatFile[] } {
@@ -43,6 +40,12 @@ export function problemNotes(problems: FolderProblem[]): string[] {
   const bad = problems.filter((p) => p.code !== 'DUPLICATE_ID'), copies = problems.length - bad.length;
   return [...(bad.length ? [`${t('not readable')}: ${bad.map((p) => p.path).join(', ')}`] : []),
     ...(copies ? [`${copies} ${t('older copies of the same fit were ignored')}`] : [])];
+}
+
+/** "2 added, 1 updated" for the import message. */
+export function installNotes({ added, updated, unchanged, kept }: InstallResult): string {
+  const parts: [number, string][] = [[added.length, 'added'], [updated.length, 'updated'], [unchanged.length, 'already there'], [kept.length, 'changed by you and kept']];
+  return parts.filter(([n]) => n).map(([n, label]) => `${n} ${t(label)}`).join(', ');
 }
 
 /** Zip a whole library (stored, deterministic order from toFiles). */

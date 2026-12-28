@@ -1,9 +1,9 @@
 // Demo workspace seeding (docs/27 §5). The mini fixture carries the demo hulls/modules.
 import { describe, expect, it } from 'vitest';
-import { compileGroup } from '@exfa/format';
+import { checkPackage, compileGroup, sharePackage } from '@exfa/format';
 import { DEMO_WS, seedDemoWorkspace } from './demo';
 import { emptyLibrary, newFit, type Library } from '../fit/model';
-import { docWs, entityWs, workspacesOf, DEFAULT_WS } from '../fit/library';
+import { docWs, entityWs, importPackage, workspacesOf, DEFAULT_WS } from '../fit/library';
 import { id, miniDataset } from '../test/fixture';
 
 const ds = miniDataset();
@@ -70,5 +70,13 @@ describe('data/demo', () => {
     const { lib } = seedDemoWorkspace(ds, lib0);
     expect(lib.fits['user-fit']).toEqual(user);
     expect(docWs(lib.fits['user-fit'])).toBe(DEFAULT_WS);
+  });
+  it('web.unit.demo-share: the example fleet can be shared and gives the same batch in an empty library', () => {
+    const { lib, groupId } = seeded();
+    const pkg = sharePackage(lib, { kind: 'group', id: groupId! });
+    expect(checkPackage(pkg)).toEqual([]);
+    const { lib: other, result } = importPackage(emptyLibrary(), pkg, DEFAULT_WS);
+    expect(result.added).toHaveLength(7);
+    expect(batchOf(other, result.root.id)).toEqual(batchOf(lib, groupId!));
   });
 });
