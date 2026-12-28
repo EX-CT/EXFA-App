@@ -116,7 +116,7 @@ impl Main {
             (Question::Charges, _, _) => Some("点一件用弹药的装备，这里列出每种弹药的数值。"),
             _ => Some("没有别的可以比"),
         };
-        const NAME: f32 = 240.;
+        const NAME: f32 = 280.;
         const NUMBER: f32 = 100.;
         v_flex().size_full()
             .child(h_flex().w_full().flex_none().gap(px(3.)).px(px(6.)).py(px(4.))
@@ -192,7 +192,7 @@ impl Main {
 
 /// A number with its distance from the present one, green when better.
 fn changed(metric: &Metric, value: Option<f64>, base: Option<f64>) -> Div {
-    let Some(value) = value else { return div().text_color(colors::dim()).child("—") };
+    let Some(value) = value else { return div().text_right().text_color(colors::dim()).child("—") };
     let better = base.and_then(|base| metric.beats(value, base));
     let delta = base.filter(|_| better.is_some()).map(|base| format!("{}{}", if value > base { "+" } else { "−" }, metric.text((value - base).abs())));
     let color = match better { Some(true) => colors::ok(), Some(false) => colors::bad(), None => colors::fg() };

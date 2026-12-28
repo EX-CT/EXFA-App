@@ -147,7 +147,7 @@ pub fn scenarios(library: &Library, fit: &FitDocument, picked: Option<Picked>, p
             let Some(own) = model::item_at(&fit.fit, picked) else { return out };
             for item in catalog::variations(own).into_iter().filter(|item| *item != own) {
                 let unloads = row.and_then(|index| fit.fit.modules[index].charge_type_id.as_ref()).is_some_and(|charge| !catalog::charges(item).contains(charge));
-                add(format!("{}{}", catalog::name(item), if unloads { "（用不了现在的弹药）" } else { "" }), item, &|fit| { let _ = model::place(&mut fit.fit, Some(picked), item, How::Replace); });
+                add(format!("{}{}", catalog::name(item), if unloads { "（要换弹药）" } else { "" }), item, &|fit| { let _ = model::place(&mut fit.fit, Some(picked), item, How::Replace); });
             }
         }
         (Question::Charges, _) => {

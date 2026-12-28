@@ -83,7 +83,7 @@ impl Main {
                     .child(number_cell(36., format!("{} s", stats::text(weapon["cycle_time_ms"].as_f64().unwrap_or(0.0) / 1000.0, 1))))
             }));
 
-        let tanks = [("passive_shield", "护盾自然回充"), ("shield_repair", "护盾维修"), ("armor_repair", "装甲维修"), ("hull_repair", "结构维修")].into_iter()
+        let tanks = [("passive_shield", "护盾回充"), ("shield_repair", "护盾维修"), ("armor_repair", "装甲维修"), ("hull_repair", "结构维修")].into_iter()
             .filter(|(key, _)| n(&format!("/defense/tank/raw/{key}")) > 0.0).map(|(key, title)| {
                 cells(title, 52., ["raw", "effective", "sustained", "sustained_effective"].map(|column| t(&format!("/defense/tank/{column}/{key}"), 1)))
             }).collect::<Vec<_>>();

@@ -105,7 +105,8 @@ impl Main {
         let fit = &document.fit;
         let id = document.id.as_str();
         let result = self.fit_result.as_ref().and_then(|result| result.as_ref().ok());
-        let shown = match window.viewport_size().width { width if width >= px(1420.) => 8, width if width >= px(1240.) => 7, _ => 4 };
+        // The name of a module needs room first, then its charge, then the numbers.
+        let shown = match window.viewport_size().width { width if width >= px(1440.) => 8, width if width >= px(1310.) => 7, width if width >= px(1150.) => 4, _ => 2 };
         let mut view = v_flex().w_full().pb(px(8.));
         for (slot, title, key) in RACKS {
             // A group takes one line, at the place of its first module.
@@ -199,7 +200,7 @@ impl Main {
                     cx.stop_propagation();
                     this.ask(Question::Variations, picked, cx);
                 })))))
-            .children(charge_menu.map(|menu| h_flex().w(px(180.)).flex_none().overflow_hidden().children(charge.map(|charge| picture(charge, 16., cx))).child(menu)))
+            .children(charge_menu.map(|menu| h_flex().w(px(if shown == COLUMNS.len() { 180. } else { 110. })).flex_none().overflow_hidden().children(charge.map(|charge| picture(charge, 16., cx))).child(menu)))
             .children(COLUMNS[..shown].iter().zip(numbers).enumerate().map(|(column, ((_, width), text))| number_cell(*width, text).text_size(px(11.))
                 .text_color(match column { 6 => colors::accent2(), 7 => colors::muted(), _ => colors::fg() })))
             .child(mini(("again", index), "+").on_click(cx.listener(move |this, _, _, cx| {
