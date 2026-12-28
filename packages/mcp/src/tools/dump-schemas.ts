@@ -16,7 +16,7 @@ const noEngine = new Proxy({ kind: "none" }, { get: (t: any, k) => t[k] ?? (() =
 // Tool schemas do not depend on the dataset; without one (e.g. in CI) a stub that throws on use is enough.
 const noDataset = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : () => { throw new Error("no dataset"); }) }) as unknown as Dataset;
 const ds = existsSync(dataset) ? new Dataset(dataset) : noDataset;
-const server = createServer({ ds, engine: noEngine, defaultSkillLevel: 5, maxBatch: 400 });
+const server = createServer({ ds, engine: noEngine, defaultSkillLevel: 5, maxBatch: 400, library: "." });
 const [a, b] = InMemoryTransport.createLinkedPair();
 await server.connect(a);
 const c = new Client({ name: "dump", version: "0" });

@@ -230,6 +230,17 @@
     }
   },
   {
+    "name": "show",
+    "title": "Show in EXFA Desktop",
+    "description": "Put one page in front of the user in the EXFA Desktop app: a headline, text and blocks (a fit, fits side by side, a graph, a fleet against its opponents). Use it when the user wants to see a result, after working it out with the other tools. The app calculates every number itself, with the user's default character, so do not repeat numbers in the text that were computed with other skills. Fits travel as EFT text: module states other than offline, tactical modes, implants outside the EFT and mutations are not kept. Each call replaces the page before it. Returns whether the app showed it and what it could not show.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "get_prices",
     "title": "Item prices",
     "description": "Market prices for items (ids or names) from a public source: esi (CCP ESI /markets/prices/, universe-wide average) or fuzzwork (Jita/Amarr/Dodixie/Rens/Hek sell and buy 5% percentile). Cached (default 1 h); offline or on network errors the cache is used and `stale` is set; unknown prices are null.",

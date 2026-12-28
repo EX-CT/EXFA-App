@@ -22,6 +22,7 @@ import { Change, Constraints, fitInputShape, FitInputObject, FitRequestLenient, 
 import { applyPriceInputs } from "./pricing-input.js";
 import { batchTable, prepareBatch } from "./batch.js";
 import { GROUP_METRICS, groupResult, groupText, prepareGroup } from "./group.js";
+import { show, showInputShape } from "./show.js";
 import { markdownTable, pickSections, SECTIONS, summarize } from "./summary.js";
 
 export const VERSION = "0.5.0";
@@ -87,6 +88,8 @@ export interface ServerDeps extends Ctx {
   prices?: PriceService;
   /** injected price file currently loaded into the engine (load_prices / EXFA_PRICES); shared by all sessions */
   priceFile?: LoadedPriceFile | null;
+  /** library folder of EXFA Desktop (EXFA_LIBRARY); without one there is no `show` tool */
+  library?: string;
 }
 
 export interface LoadedPriceFile extends ResolvedPriceFile {
@@ -987,6 +990,25 @@ export function createServer(ctx: ServerDeps): McpServer {
       return ok(out, text);
     }),
   );
+
+  // ---------------------------------------------------------------- the user's screen
+  if (ctx.library) {
+    const library = ctx.library;
+    server.registerTool(
+      "show",
+      {
+        title: "Show in EXFA Desktop",
+        description:
+          "Put one page in front of the user in the EXFA Desktop app: a headline, text and blocks (a fit, fits side by side, a graph, a fleet against its opponents). Use it when the user wants to see a result, after working it out with the other tools. The app calculates every number itself, with the user's default character, so do not repeat numbers in the text that were computed with other skills. Fits travel as EFT text: module states other than offline, tactical modes, implants outside the EFT and mutations are not kept. Each call replaces the page before it. Returns whether the app showed it and what it could not show.",
+        inputSchema: showInputShape,
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      wrap(async (a) => {
+        const r = await show(ctx, library, a);
+        return ok(r, [r.shown ? "Shown in EXFA Desktop." : r.notes.at(-1), ...r.problems.map((p) => `could not show: ${p}`)].join("\n"));
+      }),
+    );
+  }
 
   // ---------------------------------------------------------------- prices
   const PriceOpts = {

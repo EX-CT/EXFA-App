@@ -25,6 +25,8 @@ export interface Config {
   httpHost: string;
   httpPort: number;
   allowedHosts: string[] | null;
+  /** library folder of EXFA Desktop; "" = no `show` tool */
+  library: string;
 }
 
 export const ENV_DOC: Record<string, string> = {
@@ -47,6 +49,7 @@ export const ENV_DOC: Record<string, string> = {
   EXFA_OFFLINE: "1 = never fetch prices; use the cache whatever its age (results say stale)",
   EXFA_USER_AGENT: "User-Agent sent to ESI / Fuzzwork (default names this project; add your contact per ESI etiquette)",
   EXFA_PRICES: "injected price file loaded into the engine at start (docs/23 file layer, like `exfa --prices FILE`): path or http(s) URL of an eve-price-snapshot v1 / {type_id: isk} map, or `latest` (newest EX-CT/EXFA-Data release; cached under EXFA_PRICE_CACHE/snapshots). Tool load_prices changes it at run time",
+  EXFA_LIBRARY: "library folder of EXFA Desktop (the path in its top right corner): adds the tool `show`, which puts a page in front of the user in that app",
   EXFA_PRICES_REPO: "GitHub repo of the snapshot releases for `latest` (default EX-CT/EXFA-Data)",
   EXFA_HTTP_HOST: "HTTP bind address for --http (default 127.0.0.1)",
   EXFA_HTTP_PORT: "HTTP port for --http (default 8765)",
@@ -75,6 +78,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cacheSize: Math.max(0, int(env.EXFA_CACHE, 2000)),
     httpHost: env.EXFA_HTTP_HOST || "127.0.0.1",
     httpPort: int(env.EXFA_HTTP_PORT, 8765),
+    library: env.EXFA_LIBRARY || "",
     allowedHosts: env.EXFA_ALLOWED_HOSTS === "*" ? null : env.EXFA_ALLOWED_HOSTS ? env.EXFA_ALLOWED_HOSTS.split(",").map((x) => x.trim()).filter(Boolean) : [],
   };
 }
@@ -82,6 +86,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 export function checkConfig(cfg: Config): void {
   if (!cfg.dataset) throw new Error("EXFA_DATASET is not set (path to dataset-<build>.json.gz)");
   if (!existsSync(cfg.dataset)) throw new Error(`EXFA_DATASET does not exist: ${cfg.dataset}`);
+  if (cfg.library && !existsSync(cfg.library)) throw new Error(`EXFA_LIBRARY does not exist: ${cfg.library}`);
 }
 
 export function createAdapter(cfg: Config): EngineAdapter {
