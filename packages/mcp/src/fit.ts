@@ -58,6 +58,9 @@ function parseModuleString(ds: Dataset, s: string) {
   return { name, charge, state };
 }
 
+/** Item ids are opaque and must survive normalisation: projected fits' `select` whitelists refer to them. */
+const itemId = (spec: any): { id?: string } => (typeof spec?.id === "string" ? { id: spec.id } : {});
+
 export function resolveModule(ds: Dataset, m: any, notes: string[], where: string) {
   let spec: any = m;
   if (typeof m === "string") {
@@ -67,7 +70,7 @@ export function resolveModule(ds: Dataset, m: any, notes: string[], where: strin
   const r = ref(spec);
   if (r === undefined) throw new Error(`${where}: module needs type_id or name`);
   const t = ds.resolve(r, MODULE_KINDS);
-  const out: any = { type_id: t.id };
+  const out: any = { ...itemId(spec), type_id: t.id };
   if (spec.slot) out.slot = spec.slot;
   else if (t.slot) out.slot = t.slot;
   out.state = spec.state ?? defaultState(ds, t);
@@ -167,14 +170,14 @@ export function resolveRequest(ctx: Ctx, fit: any, notes: string[], depth = 0, w
   req.modules = (req.modules ?? []).map((m: any, i: number) => resolveModule(ds, m, notes, `${where}/modules/${i}`));
   req.drones = (req.drones ?? []).map((d: any, i: number) => {
     const { t, quantity, spec } = resolveQty(ds, d, ["drone"], `${where}/drones/${i}`);
-    const o: any = { type_id: t.id, quantity, active: spec.active ?? quantity };
+    const o: any = { ...itemId(spec), type_id: t.id, quantity, active: spec.active ?? quantity };
     if (spec.mutation) o.mutation = spec.mutation;
     return o;
   });
   req.fighters = (req.fighters ?? []).map((d: any, i: number) => {
     const { t, quantity, spec } = resolveQty(ds, d, ["fighter"], `${where}/fighters/${i}`);
     const size = ds.attr(t, "fighterSquadronMaxSize");
-    const o: any = { type_id: t.id, quantity: spec.quantity ?? size ?? quantity, active: spec.active ?? true };
+    const o: any = { ...itemId(spec), type_id: t.id, quantity: spec.quantity ?? size ?? quantity, active: spec.active ?? true };
     if (spec.abilities) o.abilities = spec.abilities;
     return o;
   });
@@ -184,8 +187,8 @@ export function resolveRequest(ctx: Ctx, fit: any, notes: string[], depth = 0, w
     return { type_id: t.id, side_effects: (typeof b === "object" && b.side_effects) || [] };
   });
   req.cargo = (req.cargo ?? []).map((c: any, i: number) => {
-    const { t, quantity } = resolveQty(ds, c, [], `${where}/cargo/${i}`);
-    return { type_id: t.id, quantity };
+    const { t, quantity, spec } = resolveQty(ds, c, [], `${where}/cargo/${i}`);
+    return { ...itemId(spec), type_id: t.id, quantity };
   });
   if (Array.isArray(req.projected) && req.projected.length) {
     req.projected = req.projected.map((p: any, i: number) => {

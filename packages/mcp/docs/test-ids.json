@@ -143,6 +143,11 @@
    ]
   },
   {
+   "id": "mcp.features.projected-select",
+   "description": "item ids survive normalisation, so a projected fit's select picks its modules",
+   "file": "src/test/features.test.ts"
+  },
+  {
    "id": "mcp.features.fleet-overrides",
    "description": "fleet buffs and overrides",
    "file": "src/test/features.test.ts"

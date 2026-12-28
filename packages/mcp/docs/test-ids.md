@@ -36,6 +36,7 @@ through `compute_fit detail:"full"`, case ids `mcp-bench.<suite>.<case>`, must m
 | `mcp.features.compute-graph-stats` | compute_graph: lock time and mobility agree with the fit stats; damage vs a target profile |  |
 | `mcp.features.compute-graph-target` | compute_graph: target fit, default x range, errors |  |
 | `mcp.features.projected-environment` | projected (stasis webifier) and environment (beacon) | ENG-PROJ-001, ENG-ENV-001 |
+| `mcp.features.projected-select` | item ids survive normalisation, so a projected fit's select picks its modules |  |
 | `mcp.features.fleet-overrides` | fleet buffs and overrides |  |
 | `mcp.features.mutated-fighters` | mutated module and fighters | ENG-FTR-001, ENG-FTR-003, ENG-MOD-008, ENG-DEF-001 |
 | `mcp.features.options-passthrough` | engine options (factor_reload, default_spool, rah) reach the engine and change the numbers | UI-PREF-ENG, ENG-MOD-004, ENG-MOD-005, ENG-DEF-004 |
